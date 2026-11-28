@@ -35,21 +35,25 @@ export async function idempotentSendEmail(
 export async function sendEmail(
   env: Env,
   {
+    attachments,
     body,
     subject,
     to,
   }: {
+    attachments?: Array<EmailAttachment>;
     body: string;
     subject: string;
     to: string;
   },
 ) {
   if (env.ENVIRONMENT !== "production") {
-    console.log(`[sendEmail] ${JSON.stringify({ body, subject, to }, null, 2)}`);
+    const attachmentNames = attachments?.map((attachment) => attachment.filename);
+    console.log(`[sendEmail] ${JSON.stringify({ attachmentNames, body, subject, to }, null, 2)}`);
     return;
   }
 
   await env.EMAIL.send({
+    attachments,
     from: "run@gmcabrita.com",
     html: body,
     subject,

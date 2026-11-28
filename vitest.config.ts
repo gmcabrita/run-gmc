@@ -28,6 +28,8 @@ function getMiniflareOptions() {
       case "version-metadata":
         versionMetadata = name;
         break;
+      // Browser Rendering only runs remotely; tests do not drive a browser.
+      case "browser":
       case "secret":
         break;
     }

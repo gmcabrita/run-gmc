@@ -9,6 +9,11 @@ export default defineConfig({
     // Set values for `bindings.secret()` entries with `cf workers secrets update` in
     // production and in `.dev.vars` for local development.
     env: {
+      BROWSER: bindings.browser({
+        dev: {
+          remote: true,
+        },
+      }),
       CF_VERSION_METADATA: bindings.versionMetadata(),
       COVERFLEX_EMAIL: bindings.text("goncalo@mendescabrita.com"),
       COVERFLEX_PASSWORD: bindings.secret(),
@@ -61,6 +66,10 @@ export default defineConfig({
     },
     previewUrls: true,
     triggers: [
+      // Keep in sync with INVOICE_EMAIL_ADDRESS in src/tiagofelicia/index.ts.
+      triggers.email({
+        addresses: ["eletricidade@run.gmcabrita.com"],
+      }),
       triggers.scheduled({
         schedule: "* * * * *",
       }),

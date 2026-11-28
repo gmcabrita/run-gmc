@@ -17,6 +17,7 @@ import { addIcs2GcalEndpoint } from "./ics2gcal";
 import { addNosCinemasEndpoints, sendNosCinemasSessionsByEmail } from "./nosCinemas";
 import { addBolEndpoints, sendBolEventsByEmail } from "./bol";
 import { addLetterboxdEndpoints } from "./letterboxd";
+import { handleInvoiceEmail } from "./tiagofelicia";
 import {
   addCinecartazQuestionEndpoints,
   sendCinecartazQuestionsByEmail,
@@ -384,6 +385,9 @@ export default withSentry(
     };
   },
   {
+    async email(message, env) {
+      await handleInvoiceEmail(env, message);
+    },
     fetch: app.fetch,
     async scheduled(controller, env, ctx) {
       switch (controller.cron) {
