@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { getAuthenticationToken } from "./util";
-import { basicAuth } from "hono/basic-auth";
+import { privateBasicAuth } from "../privateBasicAuth";
 import { parse } from "valibot";
 import { CoverflexPocketsResponseSchema } from "./schemas";
 import { getAppleCatalogueFile, sendAppleCatalogueByEmail } from "./catalogue";
@@ -50,62 +50,22 @@ async function getCoverflexBudget(env: Env) {
 }
 
 export function addCoverflexEndpoints(app: Hono<{ Bindings: Env }>) {
-  app.get(
-    "/coverflex.getBudget",
-    async (ctx, next) => {
-      const auth = basicAuth({
-        password: ctx.env.PRIVATE_BASIC_AUTH_PASSWORD,
-        username: ctx.env.PRIVATE_BASIC_AUTH_USERNAME,
-      });
-      return auth(ctx, next);
-    },
-    async (ctx) => {
-      ctx.header("Cache-Control", "no-cache, no-store, must-revalidate");
-      return ctx.json(await getCoverflexBudget(ctx.env));
-    },
-  );
+  app.get("/coverflex.getBudget", privateBasicAuth, async (ctx) => {
+    ctx.header("Cache-Control", "no-cache, no-store, must-revalidate");
+    return ctx.json(await getCoverflexBudget(ctx.env));
+  });
 
-  app.get(
-    "/coverflex.getAppleCatalogue",
-    async (ctx, next) => {
-      const auth = basicAuth({
-        password: ctx.env.PRIVATE_BASIC_AUTH_PASSWORD,
-        username: ctx.env.PRIVATE_BASIC_AUTH_USERNAME,
-      });
-      return auth(ctx, next);
-    },
-    async (ctx) => {
-      return ctx.json(await getAppleCatalogueFile(ctx.env));
-    },
-  );
+  app.get("/coverflex.getAppleCatalogue", privateBasicAuth, async (ctx) => {
+    return ctx.json(await getAppleCatalogueFile(ctx.env));
+  });
 
-  app.get(
-    "/coverflex.sendAppleCatalogueByEmail",
-    async (ctx, next) => {
-      const auth = basicAuth({
-        password: ctx.env.PRIVATE_BASIC_AUTH_PASSWORD,
-        username: ctx.env.PRIVATE_BASIC_AUTH_USERNAME,
-      });
-      return auth(ctx, next);
-    },
-    async (ctx) => {
-      await sendAppleCatalogueByEmail(ctx.env);
+  app.get("/coverflex.sendAppleCatalogueByEmail", privateBasicAuth, async (ctx) => {
+    await sendAppleCatalogueByEmail(ctx.env);
 
-      return ctx.text("");
-    },
-  );
+    return ctx.text("");
+  });
 
-  app.get(
-    "/coverflex.sendNewDiscountsByEmail",
-    async (ctx, next) => {
-      const auth = basicAuth({
-        password: ctx.env.PRIVATE_BASIC_AUTH_PASSWORD,
-        username: ctx.env.PRIVATE_BASIC_AUTH_USERNAME,
-      });
-      return auth(ctx, next);
-    },
-    async (ctx) => {
-      return ctx.json(await sendNewCoverflexDiscountsByEmail(ctx.env));
-    },
-  );
+  app.get("/coverflex.sendNewDiscountsByEmail", privateBasicAuth, async (ctx) => {
+    return ctx.json(await sendNewCoverflexDiscountsByEmail(ctx.env));
+  });
 }

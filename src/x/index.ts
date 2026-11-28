@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { basicAuth } from "hono/basic-auth";
+import { privateBasicAuth } from "../privateBasicAuth";
 import { Feed } from "feed";
 import { stripInvalidXmlChars } from "@rss/common";
 import type { FeedItem } from "@types";
@@ -215,91 +215,70 @@ export function addXEndpoints(app: Hono<{ Bindings: Env }>) {
   // Manual blocklist run. The cron runs the same code every 30 minutes.
   // `limit` sets the maximum number of targets for this run (default 175).
   // GET is also accepted so the run can start from a browser.
-  app.on(
-    ["GET", "POST"],
-    "/x.blocklist",
-    async (ctx, next) => {
-      const auth = basicAuth({
-        password: ctx.env.PRIVATE_BASIC_AUTH_PASSWORD,
-        username: ctx.env.PRIVATE_BASIC_AUTH_USERNAME,
-      });
-      return auth(ctx, next);
-    },
-    async (ctx) => {
-      const limit = parseBlocklistLimit(ctx.req.query("limit"));
-      if (limit === undefined) {
-        ctx.status(400);
-        return ctx.text("limit must be a whole number from 1 to 1000");
-      }
+  app.on(["GET", "POST"], "/x.blocklist", privateBasicAuth, async (ctx) => {
+    const limit = parseBlocklistLimit(ctx.req.query("limit"));
+    if (limit === undefined) {
+      ctx.status(400);
+      return ctx.text("limit must be a whole number from 1 to 1000");
+    }
 
-      try {
-        return ctx.json(await runXBlocklist(ctx.env, X_BLOCKLIST_SOURCES, undefined, { limit }));
-      } catch (error) {
-        captureException(error);
-        const errors = error instanceof Error ? getErrorMessages(error) : [String(error)];
-        return ctx.json({ errors }, 500);
-      }
-    },
-  );
+    try {
+      return ctx.json(await runXBlocklist(ctx.env, X_BLOCKLIST_SOURCES, undefined, { limit }));
+    } catch (error) {
+      captureException(error);
+      const errors = error instanceof Error ? getErrorMessages(error) : [String(error)];
+      return ctx.json({ errors }, 500);
+    }
+  });
 
-  app.get(
-    "/rss.x",
-    async (ctx, next) => {
-      const auth = basicAuth({
-        password: ctx.env.PRIVATE_BASIC_AUTH_PASSWORD,
-        username: ctx.env.PRIVATE_BASIC_AUTH_USERNAME,
-      });
-      return auth(ctx, next);
-    },
-    async (ctx) => {
-      const userName = ctx.req.query("userName");
-      const isPublic = ctx.req.query("public") === "true";
+  app.get("/rss.x", privateBasicAuth, async (ctx) => {
+    const userName = ctx.req.query("userName");
+    const isPublic = ctx.req.query("public") === "true";
 
-      if (!userName) {
-        ctx.status(400);
-        return ctx.text("no userName provided");
-      }
+    if (!userName) {
+      ctx.status(400);
+      return ctx.text("no userName provided");
+    }
 
-      try {
-        const cacheKey = `rss.x:${userName}${isPublic ? ":public" : ""}`;
+    try {
+      const cacheKey = `rss.x:${userName}${isPublic ? ":public" : ""}`;
 
-        const { metadata, value: cachedRss } = await ctx.env.RUN_GMC_X_CACHE_KV.getWithMetadata<{
-          expiresAt: number;
-        }>(cacheKey);
-        if (cachedRss && metadata) {
-          const remainingTtl = Math.max(0, Math.floor((metadata.expiresAt - Date.now()) / 1000));
-          ctx.header("Content-Type", "application/rss+xml; charset=utf-8");
-          ctx.header("Cache-Control", `max-age=${remainingTtl + 1}`);
-          return ctx.body(stripInvalidXmlChars(cachedRss));
-        }
-
-        const maxAge = Math.floor(Math.random() * (2400 - 1200 + 1)) + 1200;
-        const credentials = resolveCredentials(ctx.env, isPublic);
-        const user = await fetchUser(ctx.env, credentials, userName);
-        const userId = user.data.user.result.rest_id;
-        const feed =
-          isPublic && isProtectedProfile(user)
-            ? createPrivateProfileNoticeFeed(userName)
-            : await x2Rss(ctx.env, userName, await fetchPosts(ctx.env, credentials, userId));
-        const rss2 = stripInvalidXmlChars(feed.rss2());
-
-        await ctx.env.RUN_GMC_X_CACHE_KV.put(cacheKey, rss2, {
-          expirationTtl: maxAge,
-          metadata: { expiresAt: Date.now() + maxAge * 1000 },
-        });
-
+      const { metadata, value: cachedRss } = await ctx.env.RUN_GMC_X_CACHE_KV.getWithMetadata<{
+        expiresAt: number;
+      }>(cacheKey);
+      if (cachedRss && metadata) {
+        const remainingTtl = Math.max(0, Math.floor((metadata.expiresAt - Date.now()) / 1000));
         ctx.header("Content-Type", "application/rss+xml; charset=utf-8");
-        ctx.header("Cache-Control", `max-age=${maxAge + 1}`);
-        return ctx.body(rss2);
-      } catch (error: unknown) {
-        if (error instanceof Error && error.message === "Rate Limited") {
-          ctx.header("Retry-After", `${Math.floor(Math.random() * (240 - 120 + 1)) + 120}`);
-          ctx.status(429);
-          return ctx.text("Rate Limited");
-        }
-
-        throw error;
+        ctx.header("Cache-Control", `max-age=${remainingTtl + 1}`);
+        return ctx.body(stripInvalidXmlChars(cachedRss));
       }
-    },
-  );
+
+      const maxAge = Math.floor(Math.random() * (2400 - 1200 + 1)) + 1200;
+      const credentials = resolveCredentials(ctx.env, isPublic);
+      const user = await fetchUser(ctx.env, credentials, userName);
+      const userId = user.data.user.result.rest_id;
+      const feed =
+        isPublic && isProtectedProfile(user)
+          ? createPrivateProfileNoticeFeed(userName)
+          : await x2Rss(ctx.env, userName, await fetchPosts(ctx.env, credentials, userId));
+      const rss2 = stripInvalidXmlChars(feed.rss2());
+
+      await ctx.env.RUN_GMC_X_CACHE_KV.put(cacheKey, rss2, {
+        expirationTtl: maxAge,
+        metadata: { expiresAt: Date.now() + maxAge * 1000 },
+      });
+
+      ctx.header("Content-Type", "application/rss+xml; charset=utf-8");
+      ctx.header("Cache-Control", `max-age=${maxAge + 1}`);
+      return ctx.body(rss2);
+    } catch (error: unknown) {
+      if (error instanceof Error && error.message === "Rate Limited") {
+        ctx.header("Retry-After", `${Math.floor(Math.random() * (240 - 120 + 1)) + 120}`);
+        ctx.status(429);
+        return ctx.text("Rate Limited");
+      }
+
+      throw error;
+    }
+  });
 }

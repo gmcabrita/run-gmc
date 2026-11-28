@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { ExecutionContext as HonoExecutionContext } from "hono";
 import { consoleLoggingIntegration, withMonitor, withSentry } from "@sentry/cloudflare";
-import { basicAuth } from "hono/basic-auth";
+import { privateBasicAuth } from "./privateBasicAuth";
 import { cors } from "hono/cors";
 import {
   addCoverflexEndpoints,
@@ -329,85 +329,36 @@ app.get("/fertagus.nextTrainLeavingCorroios", async (ctx) => {
   return ctx.json(getFertagusTrainTiming(train));
 });
 
-app.get(
-  "/sentry.debug.throwError",
-  async (ctx, next) => {
-    const auth = basicAuth({
-      password: ctx.env.PRIVATE_BASIC_AUTH_PASSWORD,
-      username: ctx.env.PRIVATE_BASIC_AUTH_USERNAME,
-    });
-    return auth(ctx, next);
-  },
-  (ctx) => {
-    throw new Error(`😵‍💫 im an error on ${ctx.env.ENVIRONMENT}`);
-  },
-);
+app.get("/sentry.debug.throwError", privateBasicAuth, (ctx) => {
+  throw new Error(`😵‍💫 im an error on ${ctx.env.ENVIRONMENT}`);
+});
 
-app.get(
-  "/healthcheck",
-  async (ctx, next) => {
-    const auth = basicAuth({
-      password: ctx.env.PRIVATE_BASIC_AUTH_PASSWORD,
-      username: ctx.env.PRIVATE_BASIC_AUTH_USERNAME,
-    });
-    return auth(ctx, next);
-  },
-  async (ctx) => {
-    const summary = await runRssHealthcheckAndReport(
-      new URL(ctx.req.url).origin,
-      ctx.env,
-      ctx.executionCtx,
-    );
+app.get("/healthcheck", privateBasicAuth, async (ctx) => {
+  const summary = await runRssHealthcheckAndReport(
+    new URL(ctx.req.url).origin,
+    ctx.env,
+    ctx.executionCtx,
+  );
 
-    ctx.status(summary.summary.failed === 0 ? 200 : 503);
-    return ctx.json(summary);
-  },
-);
+  ctx.status(summary.summary.failed === 0 ? 200 : 503);
+  return ctx.json(summary);
+});
 
-app.get(
-  "/sentry.debug.log",
-  async (ctx, next) => {
-    const auth = basicAuth({
-      password: ctx.env.PRIVATE_BASIC_AUTH_PASSWORD,
-      username: ctx.env.PRIVATE_BASIC_AUTH_USERNAME,
-    });
-    return auth(ctx, next);
-  },
-  (ctx) => {
-    console.debug("Debug log!");
-    console.log("Normal log!");
-    console.error("Error log!");
-    return ctx.text("Logged something!");
-  },
-);
+app.get("/sentry.debug.log", privateBasicAuth, (ctx) => {
+  console.debug("Debug log!");
+  console.log("Normal log!");
+  console.error("Error log!");
+  return ctx.text("Logged something!");
+});
 
-app.get(
-  "/sentry.debug.tracing",
-  async (ctx, next) => {
-    const auth = basicAuth({
-      password: ctx.env.PRIVATE_BASIC_AUTH_PASSWORD,
-      username: ctx.env.PRIVATE_BASIC_AUTH_USERNAME,
-    });
-    return auth(ctx, next);
-  },
-  async (ctx) => {
-    await fetch("https://goncalo.mendescabrita.com");
+app.get("/sentry.debug.tracing", privateBasicAuth, async (ctx) => {
+  await fetch("https://goncalo.mendescabrita.com");
 
-    return ctx.text("Fetched something!");
-  },
-);
+  return ctx.text("Fetched something!");
+});
 
-app.get(
-  "/",
-  async (ctx, next) => {
-    const auth = basicAuth({
-      password: ctx.env.PRIVATE_BASIC_AUTH_PASSWORD,
-      username: ctx.env.PRIVATE_BASIC_AUTH_USERNAME,
-    });
-    return auth(ctx, next);
-  },
-  async (ctx) => {
-    return ctx.html(`<html>
+app.get("/", privateBasicAuth, async (ctx) => {
+  return ctx.html(`<html>
     <body>
       ${app.routes
         .map((route) => {
@@ -417,8 +368,7 @@ app.get(
         .join("\n")}
     </body>
     </html>`);
-  },
-);
+});
 
 export default withSentry(
   (env: Env) => {
