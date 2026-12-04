@@ -7,11 +7,21 @@ const payload = {
   json: {
     items: [
       {
+        bannerImages: [
+          {
+            link_trans: { "en-us": "https://prod-server-r2.popmart.com/uploads/intro.mp4" },
+            type: "video",
+          },
+          {
+            link_trans: { "en-us": "https://prod-server-r2.popmart.com/uploads/商品-1.jpg" },
+            type: "image",
+          },
+        ],
         businessType: "shop",
         currency: "EUR",
         id: "e46d205c-d764-4643-9b4a-c87999d23be8",
         name_trans: { "en-us": "VALORANT Classic Agents Series Figures Blind Box" },
-        npcImages_trans: { "en-us": "https://prod-server-r2.popmart.com/uploads/valorant.jpg" },
+        npcImages_trans: { "en-us": "https://prod-server-r2.popmart.com/uploads/商品_71.jpg" },
         price: 1500,
         saleStartAt: "2026-12-03T16:00:00.000Z",
         slugTitle: "valorant-classic-agents-series-figures-blind-box",
@@ -24,7 +34,7 @@ const payload = {
         currency: "EUR",
         id: "draw-1",
         name_trans: { "en-us": "THE MONSTERS Box Set" },
-        npcImages_trans: {},
+        npcImages_trans: { "en-us": "https://prod-server-r2.popmart.com/uploads/draw.png" },
         price: 2000,
         saleStartAt: "not a date",
         slugTitle: "the-monsters-box-set",
@@ -60,7 +70,8 @@ describe("popMartNewArrivals scraper", () => {
       {
         datetime: new Date("2026-12-03T16:00:00.000Z"),
         id: "e46d205c-d764-4643-9b4a-c87999d23be8",
-        imageURL: "https://prod-server-r2.popmart.com/uploads/valorant.jpg",
+        imageURL:
+          "https://prod-server-r2.popmart.com/cdn-cgi/image/width=640,format=jpeg/uploads/%E5%95%86%E5%93%81-1.jpg",
         link: "https://www.popmart.com/pt/products/valorant-classic-agents-series-figures-blind-box/e46d205c-d764-4643-9b4a-c87999d23be8",
         text: "15,00 € · Out of stock",
         title: "VALORANT Classic Agents Series Figures Blind Box",
@@ -68,7 +79,8 @@ describe("popMartNewArrivals scraper", () => {
       {
         datetime: undefined,
         id: "draw-1",
-        imageURL: undefined,
+        imageURL:
+          "https://prod-server-r2.popmart.com/cdn-cgi/image/width=640,format=jpeg/uploads/draw.png",
         link: "https://www.popmart.com/pt/pop-now/box-set/the-monsters-box-set/draw-1",
         text: "Limited · 20,00 €",
         title: "THE MONSTERS Box Set",

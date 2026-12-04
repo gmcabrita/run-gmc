@@ -14,6 +14,8 @@ import {
 import type { InferOutput } from "valibot";
 
 const SITE_ORIGIN = "https://www.popmart.com";
+const IMAGE_HOST = "prod-server-r2.popmart.com";
+const IMAGE_WIDTH = 640;
 const PAGE_URL = `${SITE_ORIGIN}/pt/new-arrivals`;
 const API_URL = "https://prod-uk-online-api.popmart.com/rpc/ec/spu/findNewProductCalendar";
 const AREA = "PT";
@@ -22,7 +24,12 @@ const LOCALE = "en-us";
 const OptionalTextSchema = fallback(nullish(string()), undefined);
 const OptionalNumberSchema = fallback(nullish(number()), undefined);
 const TranslationsSchema = fallback(nullish(record(string(), nullish(string()))), undefined);
+const BannerImageSchema = looseObject({
+  link_trans: TranslationsSchema,
+  type: OptionalTextSchema,
+});
 const PopMartSpuSchema = looseObject({
+  bannerImages: fallback(nullish(array(BannerImageSchema)), undefined),
   businessType: OptionalTextSchema,
   currency: OptionalTextSchema,
   id: string(),
@@ -67,6 +74,30 @@ function productLink(spu: PopMartSpu): string {
   return `${SITE_ORIGIN}/pt/${section}/${slug}${encodeURIComponent(spu.id)}`;
 }
 
+// The new arrivals page shows the first banner image. The npc image is a
+// different, larger shot, so it is only a fallback.
+function productImage(spu: PopMartSpu): string | undefined {
+  const banner = spu.bannerImages?.find((image) => image.type === "image");
+  return translate(banner?.link_trans) ?? translate(spu.npcImages_trans);
+}
+
+// Original images are around 2700px wide and 500 KB. The image host runs
+// Cloudflare Image Resizing, which the site also uses for its own thumbnails.
+// Some product images are opaque PNGs that stay around 350 KB when resized,
+// so everything is converted to JPEG.
+function resizeImageUrl(value: string | undefined): string | undefined {
+  if (!value || !URL.canParse(value)) {
+    return undefined;
+  }
+
+  const url = new URL(value);
+  if (url.hostname !== IMAGE_HOST) {
+    return url.href;
+  }
+
+  return `${url.origin}/cdn-cgi/image/width=${IMAGE_WIDTH},format=jpeg${url.pathname}`;
+}
+
 // Prices are in minor units (1500 EUR is €15.00).
 function formatPrice(spu: PopMartSpu): string | undefined {
   if (spu.price === undefined || spu.price === null || !spu.currency) {
@@ -92,7 +123,7 @@ function parseSpu(spu: PopMartSpu): RSSEntry | undefined {
   return {
     datetime: parseDate(spu.saleStartAt),
     id: spu.id,
-    imageURL: translate(spu.npcImages_trans),
+    imageURL: resizeImageUrl(productImage(spu)),
     link: productLink(spu),
     text: text || undefined,
     title,
