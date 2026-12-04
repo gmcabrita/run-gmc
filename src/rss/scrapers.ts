@@ -57,6 +57,7 @@ import { get as nimas } from "./scrapers/nimas";
 import { get as observadorMedia } from "./scrapers/observadorMedia";
 import { getParlamentoCccjd as parlamentoCccjd } from "./scrapers/parlamentoCccjd";
 import { get as peetBlog } from "./scrapers/peetBlog";
+import { get as popMartNewArrivals } from "./scrapers/popMartNewArrivals";
 import { get as pressGazetteLatest } from "./scrapers/pressGazetteLatest";
 import { get as primeFreeGames } from "./scrapers/primeFreeGames";
 import { get as publicoMedia } from "./scrapers/publicoMedia";
@@ -127,6 +128,7 @@ const scrapers = {
   observadorMedia,
   parlamentoCccjd,
   peetBlog,
+  popMartNewArrivals,
   pressGazetteLatest,
   primeFreeGames,
   publicoMedia,
