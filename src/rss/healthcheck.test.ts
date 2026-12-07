@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  getDiscordHealthcheckFailureMessage,
-  getDiscordHealthcheckFailurePayload,
-  getDiscordHealthcheckPassMessage,
-  getDiscordHealthcheckPassPayload,
+  getHarkHealthcheckFailurePayloads,
   getHttpRelayHealthcheckUrl,
   getRssHealthcheckFailureReason,
   getRssHealthcheckPaths,
@@ -188,69 +185,35 @@ describe("getRssHealthcheckFailureReason", () => {
   });
 });
 
-describe("getDiscordHealthcheckFailureMessage", () => {
-  it("formats the Discord failure message", () => {
-    expect(getDiscordHealthcheckFailureMessage("Internal Server Error")).toBe(
-      "run.gmc healthcheck failed: Internal Server Error",
-    );
-  });
-});
-
-describe("getDiscordHealthcheckPassMessage", () => {
-  it("formats the Discord pass message", () => {
-    expect(getDiscordHealthcheckPassMessage()).toBe("run.gmc healthcheck passed");
-  });
-});
-
-describe("getDiscordHealthcheckFailurePayload", () => {
-  it("formats failures as Discord embeds", () => {
+describe("getHarkHealthcheckFailurePayloads", () => {
+  it("returns one notification per failure that opens the failing url", () => {
     expect(
-      getDiscordHealthcheckFailurePayload({
+      getHarkHealthcheckFailurePayloads({
         failures: [
           { statusCode: 500, url: "https://run.gmcabrita.com/rss.informacaoLisboa" },
           { statusCode: 502, url: "https://run.gmcabrita.com/rss.reutersMediaTelecom" },
         ],
         summary: { failed: 2, passed: 2 },
       }),
-    ).toEqual({
-      embeds: [
-        {
-          color: 0xff_3b_30,
-          description: "2 failed, 2 passed",
-          fields: [
-            {
-              inline: false,
-              name: "500 /rss.informacaoLisboa",
-              value: "<https://run.gmcabrita.com/rss.informacaoLisboa>",
-            },
-            {
-              inline: false,
-              name: "502 /rss.reutersMediaTelecom",
-              value: "<https://run.gmcabrita.com/rss.reutersMediaTelecom>",
-            },
-          ],
-          title: "run.gmc healthcheck failed",
-        },
-      ],
-    });
+    ).toEqual([
+      {
+        body: "500 /rss.informacaoLisboa",
+        project: "run-gmc",
+        title: "run.gmc healthcheck failed",
+        url: "https://run.gmcabrita.com/rss.informacaoLisboa",
+      },
+      {
+        body: "502 /rss.reutersMediaTelecom",
+        project: "run-gmc",
+        title: "run.gmc healthcheck failed",
+        url: "https://run.gmcabrita.com/rss.reutersMediaTelecom",
+      },
+    ]);
   });
-});
 
-describe("getDiscordHealthcheckPassPayload", () => {
-  it("formats passes as Discord embeds", () => {
+  it("returns no notifications when every check passed", () => {
     expect(
-      getDiscordHealthcheckPassPayload({
-        failures: [],
-        summary: { failed: 0, passed: 2 },
-      }),
-    ).toEqual({
-      embeds: [
-        {
-          color: 0x34_c7_59,
-          description: "2 checks passed",
-          title: "run.gmc healthcheck passed",
-        },
-      ],
-    });
+      getHarkHealthcheckFailurePayloads({ failures: [], summary: { failed: 0, passed: 3 } }),
+    ).toEqual([]);
   });
 });

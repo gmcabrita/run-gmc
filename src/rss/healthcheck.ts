@@ -38,27 +38,14 @@ export interface RssHealthcheckResponse {
   };
 }
 
-export interface DiscordEmbedField {
-  inline?: boolean;
-  name: string;
-  value: string;
-}
-
-export interface DiscordEmbed {
-  color: number;
-  description?: string;
-  fields?: Array<DiscordEmbedField>;
+export interface HarkNotificationPayload {
+  body: string;
+  project: string;
   title: string;
+  url?: string;
 }
 
-export interface DiscordWebhookPayload {
-  embeds: Array<DiscordEmbed>;
-}
-
-const discordFailureColor = 0xff_3b_30;
-const discordPassColor = 0x34_c7_59;
-const discordEmbedFieldLimit = 25;
-const discordEmbedLimit = 10;
+const harkProject = "run-gmc";
 
 export function getRssHealthcheckFailureReason(
   response: RssHealthcheckResponse,
@@ -66,80 +53,27 @@ export function getRssHealthcheckFailureReason(
   return response.failures.length === 0 ? undefined : JSON.stringify(response.failures);
 }
 
-export function getDiscordHealthcheckFailureMessage(reason: string): string {
-  return `run.gmc healthcheck failed: ${reason}`;
-}
-
-export function getDiscordHealthcheckPassMessage(): string {
-  return "run.gmc healthcheck passed";
-}
-
-export function getDiscordHealthcheckFailurePayload(
+export function getHarkHealthcheckFailurePayloads(
   response: RssHealthcheckResponse,
-): DiscordWebhookPayload {
-  const visibleFailures = response.failures.slice(0, discordEmbedFieldLimit * discordEmbedLimit);
-  const overflowCount = response.failures.length - visibleFailures.length;
-  const fields = visibleFailures.map(formatRssHealthcheckFailureField);
-  const embeds: Array<DiscordEmbed> = [];
-
-  for (let index = 0; index < fields.length; index += discordEmbedFieldLimit) {
-    const isFirstEmbed = index === 0;
-    embeds.push({
-      color: discordFailureColor,
-      description: isFirstEmbed ? formatHealthcheckSummary(response, overflowCount) : undefined,
-      fields: fields.slice(index, index + discordEmbedFieldLimit),
-      title: isFirstEmbed ? "run.gmc healthcheck failed" : "More healthcheck failures",
-    });
-  }
-
-  return {
-    embeds,
-  };
+): Array<HarkNotificationPayload> {
+  return response.failures.map((failure) => ({
+    body: `${failure.statusCode} ${getUrlPathname(failure.url)}`,
+    project: harkProject,
+    title: "run.gmc healthcheck failed",
+    url: failure.url,
+  }));
 }
 
-export function getDiscordHealthcheckErrorPayload(reason: string): DiscordWebhookPayload {
+export function getHarkHealthcheckErrorPayload(reason: string): HarkNotificationPayload {
   return {
-    embeds: [
-      {
-        color: discordFailureColor,
-        description: reason,
-        title: "run.gmc healthcheck failed",
-      },
-    ],
-  };
-}
-
-export function getDiscordHealthcheckPassPayload(
-  response: RssHealthcheckResponse,
-): DiscordWebhookPayload {
-  return {
-    embeds: [
-      {
-        color: discordPassColor,
-        description: `${response.summary.passed} checks passed`,
-        title: "run.gmc healthcheck passed",
-      },
-    ],
+    body: reason,
+    project: harkProject,
+    title: "run.gmc healthcheck failed",
   };
 }
 
 export function getHttpRelayHealthcheckUrl(httpRelayUrl: string): string {
   return `${httpRelayUrl.replace(/\/+$/, "")}/healthz`;
-}
-
-function formatHealthcheckSummary(response: RssHealthcheckResponse, overflowCount: number): string {
-  const summary = `${response.summary.failed} failed, ${response.summary.passed} passed`;
-  return overflowCount === 0
-    ? summary
-    : `${summary}. Showing first ${response.failures.length - overflowCount}.`;
-}
-
-function formatRssHealthcheckFailureField(failure: RssHealthcheckFailure): DiscordEmbedField {
-  return {
-    inline: false,
-    name: `${failure.statusCode} ${getUrlPathname(failure.url)}`,
-    value: `<${failure.url}>`,
-  };
 }
 
 function getUrlPathname(url: string): string {

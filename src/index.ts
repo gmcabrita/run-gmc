@@ -28,15 +28,14 @@ import { addScrapedRssEndpoints, cacheAgendaLx } from "@rss/scrapers";
 import { array, boolean, looseObject, nullish, parse, string } from "valibot";
 import type { InferOutput } from "valibot";
 import {
-  getDiscordHealthcheckErrorPayload,
-  getDiscordHealthcheckFailurePayload,
-  getDiscordHealthcheckPassPayload,
+  getHarkHealthcheckErrorPayload,
+  getHarkHealthcheckFailurePayloads,
   getHttpRelayHealthcheckUrl,
   getRssHealthcheckPaths,
   runRssHealthcheck,
 } from "@rss/healthcheck";
 import type {
-  DiscordWebhookPayload,
+  HarkNotificationPayload,
   RssHealthcheckFetchResult,
   RssHealthcheckResponse,
 } from "@rss/healthcheck";
@@ -111,12 +110,12 @@ function getFertagusTrainTiming(train: FertagusTrainTiming) {
   };
 }
 
-async function sendDiscordHealthcheckPayload(
+async function sendHarkHealthcheckPayload(
   webhookUrl: string,
-  payload: DiscordWebhookPayload,
+  payload: HarkNotificationPayload,
 ): Promise<void> {
   if (webhookUrl.length === 0) {
-    throw new Error("Healthcheck Discord webhook URL is empty");
+    throw new Error("Healthcheck Hark webhook URL is empty");
   }
 
   const response = await fetch(webhookUrl, {
@@ -128,16 +127,16 @@ async function sendDiscordHealthcheckPayload(
   });
 
   if (!response.ok) {
-    throw new Error(`Discord webhook failed with ${response.status} ${response.statusText}`);
+    throw new Error(`Hark webhook failed with ${response.status} ${response.statusText}`);
   }
 }
 
-function reportDiscordHealthcheckPayload(
+function reportHarkHealthcheckPayload(
   webhookUrl: string,
-  payload: DiscordWebhookPayload,
+  payload: HarkNotificationPayload,
 ): Promise<void> {
-  return sendDiscordHealthcheckPayload(webhookUrl, payload).catch((error: unknown) => {
-    console.error("Failed to send Discord healthcheck message", error);
+  return sendHarkHealthcheckPayload(webhookUrl, payload).catch((error: unknown) => {
+    console.error("Failed to send Hark healthcheck notification", error);
   });
 }
 
@@ -183,15 +182,9 @@ function reportRssHealthcheck(
   env: Env,
   executionCtx: HonoExecutionContext,
 ): void {
-  const passed = summary.failures.length === 0;
-  const payload = passed
-    ? getDiscordHealthcheckPassPayload(summary)
-    : getDiscordHealthcheckFailurePayload(summary);
-  const webhookUrl = passed
-    ? env.HEALTHCHECK_DISCORD_SUCCEEDED_WEBHOOK_URL
-    : env.HEALTHCHECK_DISCORD_FAILED_WEBHOOK_URL;
-
-  executionCtx.waitUntil(reportDiscordHealthcheckPayload(webhookUrl, payload));
+  for (const payload of getHarkHealthcheckFailurePayloads(summary)) {
+    executionCtx.waitUntil(reportHarkHealthcheckPayload(env.HEALTHCHECK_HARK_WEBHOOK_URL, payload));
+  }
 }
 
 async function runRssHealthcheckAndReport(
@@ -213,9 +206,9 @@ async function runRssHealthcheckAndReport(
     return summary;
   } catch (error) {
     executionCtx.waitUntil(
-      reportDiscordHealthcheckPayload(
-        env.HEALTHCHECK_DISCORD_FAILED_WEBHOOK_URL,
-        getDiscordHealthcheckErrorPayload("Internal Server Error"),
+      reportHarkHealthcheckPayload(
+        env.HEALTHCHECK_HARK_WEBHOOK_URL,
+        getHarkHealthcheckErrorPayload("Internal Server Error"),
       ),
     );
     throw error;
