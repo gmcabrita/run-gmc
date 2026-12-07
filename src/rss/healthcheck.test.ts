@@ -15,7 +15,6 @@ describe("getRssHealthcheckPaths", () => {
       getRssHealthcheckPaths([
         { method: "GET", path: "/rss.cinecartaz" },
         { method: "GET", path: "/rss.x" },
-        { method: "GET", path: "/rss.discordQuests" },
         { method: "GET", path: "/rss.sendCinecartazEntriesByEmail" },
         { method: "GET", path: "/rss.sendCinemaxRtpPassatemposEntriesByEmail" },
         { method: "GET", path: "/rss.cacheAgendaLx" },

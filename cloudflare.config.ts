@@ -18,7 +18,6 @@ export default defineConfig({
       COVERFLEX_EMAIL: bindings.text("goncalo@mendescabrita.com"),
       COVERFLEX_PASSWORD: bindings.secret(),
       COVERFLEX_USER_AGENT_TOKEN: bindings.secret(),
-      DISCORD_AUTHORIZATION_TOKEN: bindings.secret(),
       EMAIL: bindings.sendEmail({
         dev: {
           remote: true,

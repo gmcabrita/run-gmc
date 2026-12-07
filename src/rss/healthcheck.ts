@@ -3,7 +3,6 @@ export const rssHealthcheckExcludedPaths = new Set([
   "/rss.cacheAgendaLx",
   "/rss.sendCinecartazEntriesByEmail",
   "/rss.sendCinemaxRtpPassatemposEntriesByEmail",
-  "/rss.discordQuests",
 ]);
 
 export interface RouteLike {

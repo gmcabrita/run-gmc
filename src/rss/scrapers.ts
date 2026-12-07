@@ -23,7 +23,6 @@ import { get as colossusArticles } from "./scrapers/colossusArticles";
 import { get as culturgestEventos } from "./scrapers/culturgestEventos";
 import { get as dansvetlovArticles } from "./scrapers/dansvetlovArticles";
 import { get as dentsuNewsReleases } from "./scrapers/dentsuNewsReleases";
-import { get as discordQuests } from "./scrapers/discordQuests";
 import { get as dnMedia } from "./scrapers/dnMedia";
 import { get as cinemateca } from "./scrapers/cinemateca";
 import { get as cinemaxRtpPassatempos } from "./scrapers/cinemaxRtpPassatempos";
@@ -100,7 +99,6 @@ const scrapers = {
   culturgestEventos,
   dansvetlovArticles,
   dentsuNewsReleases,
-  discordQuests,
   dnMedia,
   epicFreeDesktopGames,
   ercDeliberacoes,
