@@ -1,13 +1,14 @@
-import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import type { Plugin } from "vite";
 import cloudflareConfig from "./cloudflare.config.ts";
 
-// vitest-pool-workers reads only Wrangler config files. Pass the runtime
-// settings and bindings from cloudflare.config.ts to Miniflare. Tests use local
-// KV and email bindings. Secrets are not loaded.
+// The plugin's `config` option would load secrets from `.dev.vars` and warn in
+// every test file about missing ones. Pass the runtime settings and bindings
+// from cloudflare.config.ts to Miniflare instead. Tests use local KV and email
+// bindings. Secrets are not loaded.
 function getMiniflareOptions() {
   const { compatibilityDate, compatibilityFlags, env } = cloudflareConfig.worker;
   const bindings: Record<string, string> = {};
