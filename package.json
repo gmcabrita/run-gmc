@@ -26,7 +26,7 @@
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "^0.2.0",
-    "@cloudflare/vite-plugin": "2.0.0",
+    "@cloudflare/vite-plugin": "2.0.1",
     "@cloudflare/vitest-plugin": "^1.11.1",
     "@nkzw/oxlint-config": "4.1.0",
     "@types/node": "^26.6.11",
