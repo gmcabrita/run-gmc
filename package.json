@@ -19,7 +19,7 @@
     "@sentry/cloudflare": "^10.71.0",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "feed": "^6.0.0",
-    "hono": "^4.13.5",
+    "hono": "^5.0.0",
     "postal-mime": "^4.2.1",
     "unpdf": "^2.2.1",
     "valibot": "^1.6.0",
