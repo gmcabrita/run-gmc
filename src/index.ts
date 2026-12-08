@@ -370,10 +370,8 @@ export default withSentry(
     return {
       dsn: env.SENTRY_DSN,
       enabled: env.ENVIRONMENT === "production",
-      enableLogs: true,
       integrations: [consoleLoggingIntegration({ levels: ["log", "warn", "error"] })],
       release: versionId,
-      sendDefaultPii: true,
       tracesSampleRate: 1,
     };
   },
