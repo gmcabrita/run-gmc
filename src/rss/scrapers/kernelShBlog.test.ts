@@ -2,15 +2,9 @@ import { describe, expect, it } from "vitest";
 import { parse } from "./kernelShBlog";
 import html from "./__fixtures__/kernel-sh-blog.html";
 
-function createResponse() {
-  return new Response(html, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
-
 describe("kernelShBlog scraper", () => {
-  it("parses feed metadata", async () => {
-    const result = await parse(createResponse());
+  it("parses feed metadata", () => {
+    const result = parse(html);
 
     expect(result.id).toBe("https://www.kernel.sh/blog");
     expect(result.link).toBe("https://www.kernel.sh/blog");
@@ -20,8 +14,8 @@ describe("kernelShBlog scraper", () => {
     expect(result.entries).toHaveLength(3);
   });
 
-  it("extracts posts from Next.js data sorted newest first", async () => {
-    const result = await parse(createResponse());
+  it("extracts posts from Next.js data sorted newest first", () => {
+    const result = parse(html);
 
     expect(result.entries[0]).toEqual({
       datetime: new Date("2026-06-05T13:00:00.000Z"),
@@ -42,8 +36,8 @@ describe("kernelShBlog scraper", () => {
     });
   });
 
-  it("handles nullable excerpts and escaped titles", async () => {
-    const result = await parse(createResponse());
+  it("handles nullable excerpts and escaped titles", () => {
+    const result = parse(html);
 
     expect(result.entries[2]).toEqual({
       datetime: new Date("2025-12-10T14:00:00.000Z"),
@@ -55,7 +49,7 @@ describe("kernelShBlog scraper", () => {
     });
   });
 
-  it("keeps posts with malformed optional fields", async () => {
+  it("keeps posts with malformed optional fields", () => {
     const nextData = JSON.stringify({
       posts: [
         {
@@ -69,8 +63,7 @@ describe("kernelShBlog scraper", () => {
       ],
     });
     const encodedNextData = JSON.stringify(nextData).slice(1, -1);
-    const response = new Response(`<script>self.__next_f.push([1,"${encodedNextData}"])</script>`);
-    const result = await parse(response);
+    const result = parse(`<script>self.__next_f.push([1,"${encodedNextData}"])</script>`);
 
     expect(result.entries).toEqual([
       {

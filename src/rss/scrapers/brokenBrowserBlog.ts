@@ -1,5 +1,6 @@
+import { Effect } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const BASE_URL = "https://brokenbrowser.com/";
@@ -8,7 +9,7 @@ function normalizeWhitespace(text: string): string {
   return text.replaceAll(/\s+/g, " ").trim();
 }
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const entries: Array<RSSEntry> = [];
   let currentEntry: RSSEntry | null = null;
 
@@ -66,7 +67,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  const body = rewriter.transform(response).body;
+  const body = rewriter.transform(new Response(html)).body;
   if (!body) {
     throw new Error("Missing response body");
   }
@@ -98,14 +99,9 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(BASE_URL, {
-    headers: {
-      accept: "text/html",
-      "user-agent": USERAGENT,
-    },
-    redirect: "follow",
-  });
-
-  return parse(response);
-}
+export const get = getText(BASE_URL, {
+  headers: {
+    accept: "text/html",
+    "user-agent": USERAGENT,
+  },
+}).pipe(Effect.flatMap((html) => Effect.promise(() => parse(html))));

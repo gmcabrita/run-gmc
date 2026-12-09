@@ -4,11 +4,7 @@ import html from "./__fixtures__/kit-langton.html";
 
 describe("kitLangtonBlog scraper", () => {
   it("parses blog posts from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.kitlangton.com/");
     expect(result.link).toBe("https://www.kitlangton.com/");
@@ -25,11 +21,7 @@ describe("kitLangtonBlog scraper", () => {
   });
 
   it("extracts all entries from the page", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // Verify each entry has required fields
     for (const entry of result.entries) {
@@ -40,11 +32,7 @@ describe("kitLangtonBlog scraper", () => {
   });
 
   it("uses title as text instead of date", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // Verify text equals title and doesn't contain date patterns
     for (const entry of result.entries) {

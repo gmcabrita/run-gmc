@@ -6,15 +6,9 @@ import informacaoAnualHtml from "./__fixtures__/rtp-informacao-anual.html";
 import planoAtividadeOrcamentoHtml from "./__fixtures__/rtp-plano-atividade-orcamento.html";
 import relatorioServicoPublicoHtml from "./__fixtures__/rtp-relatorio-servico-publico.html";
 
-function createResponse(html: string) {
-  return new Response(html, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
-
 describe("RTP financial document scrapers", () => {
   it("parses plano de atividade e orçamento documents", async () => {
-    const result = await parsePlanoAtividadeOrcamento(createResponse(planoAtividadeOrcamentoHtml));
+    const result = await parsePlanoAtividadeOrcamento(planoAtividadeOrcamentoHtml);
 
     expect(result.id).toBe(
       "https://media.rtp.pt/empresa/inf-financeira/plano-de-atividade-e-orcamento-relatorio-e-contas/",
@@ -33,7 +27,7 @@ describe("RTP financial document scrapers", () => {
   });
 
   it("parses relatório de serviço público documents", async () => {
-    const result = await parseRelatorioServicoPublico(createResponse(relatorioServicoPublicoHtml));
+    const result = await parseRelatorioServicoPublico(relatorioServicoPublicoHtml);
 
     expect(result.id).toBe(
       "https://media.rtp.pt/empresa/inf-financeira/relatorio-de-servico-publico-relatorio-e-contas/",
@@ -48,7 +42,7 @@ describe("RTP financial document scrapers", () => {
   });
 
   it("parses relatório e contas documents", async () => {
-    const result = await parseInformacaoAnual(createResponse(informacaoAnualHtml));
+    const result = await parseInformacaoAnual(informacaoAnualHtml);
 
     expect(result.id).toBe("https://media.rtp.pt/empresa/inf-financeira/informacao-anual/");
     expect(result.title).toBe("RTP – Relatório e Contas");

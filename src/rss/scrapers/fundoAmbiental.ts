@@ -1,5 +1,6 @@
+import { Effect } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, isValidRSSEntry, consume } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const BASE_URL = "https://www.fundoambiental.pt/listagem-noticias.aspx";
@@ -13,7 +14,7 @@ interface FundoAmbientalEntry extends RSSEntry {
   dateString: string;
 }
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const entries: Array<FundoAmbientalEntry> = [];
 
   const rewriter = new HTMLRewriter()
@@ -63,7 +64,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  await consume(rewriter.transform(response).body);
+  await consume(rewriter.transform(new Response(html)).body);
 
   const rssEntries: Array<RSSEntry> = entries.map((entry) => ({
     datetime: parseDateFundoAmbiental(entry.dateString),
@@ -83,12 +84,7 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(BASE_URL, {
-    headers: {
-      "user-agent": USERAGENT,
-    },
-  });
-
-  return parse(response);
-}
+export const get = Effect.gen(function* () {
+  const html = yield* getText(BASE_URL, { headers: { "user-agent": USERAGENT } });
+  return yield* Effect.promise(() => parse(html));
+});

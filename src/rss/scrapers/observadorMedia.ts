@@ -1,12 +1,11 @@
+import { Effect, Schema } from "effect";
+import { HttpClient } from "effect/http";
 import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const SITE_ORIGIN = "https://observador.pt";
 const SECTION_PATH = "/seccao/sociedade/media/";
 const BASE_URL = new URL(SECTION_PATH, SITE_ORIGIN).href;
-
-type FetchFn = typeof fetch;
 
 interface DraftEntry extends RSSEntry {
   columnistName: string;
@@ -67,21 +66,6 @@ function getImageURL(el: Element): string | undefined {
   return new URL(src, SITE_ORIGIN).href;
 }
 
-async function fetchPage(url: string, fetchFn: FetchFn): Promise<Response> {
-  const response = await fetchFn(url, {
-    headers: {
-      accept: "text/html,application/xhtml+xml",
-      "user-agent": USERAGENT,
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error(`Observador request failed: ${response.status}`);
-  }
-
-  return response;
-}
-
 function buildFeed(entries: Array<RSSEntry>): RSSData {
   return {
     description: "Observador Media",
@@ -93,7 +77,7 @@ function buildFeed(entries: Array<RSSEntry>): RSSData {
   };
 }
 
-export async function parsePage(response: Response): Promise<RSSData> {
+export async function parsePage(html: string): Promise<RSSData> {
   const draftEntries: Array<DraftEntry> = [];
   const entrySelector = '.editorial-grid .mod[class*="mod-posttype-"]';
 
@@ -173,7 +157,7 @@ export async function parsePage(response: Response): Promise<RSSData> {
       },
     });
 
-  const body = rewriter.transform(response).body;
+  const body = rewriter.transform(new Response(html)).body;
   if (!body) {
     throw new Error("Missing response body");
   }
@@ -203,10 +187,25 @@ export async function parsePage(response: Response): Promise<RSSData> {
   );
 }
 
-export async function scrapePage(fetchFn: FetchFn): Promise<RSSData> {
-  return parsePage(await fetchPage(BASE_URL, fetchFn));
-}
+export class ObservadorMediaError extends Schema.TaggedError<
+  ObservadorMediaError,
+  { readonly brand: unique symbol }
+>()("ObservadorMediaError", { message: Schema.String }) {}
 
-export async function get(_ctx: ScraperContext, fetchFn: FetchFn = fetch): Promise<RSSData> {
-  return scrapePage(fetchFn);
-}
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.get(BASE_URL, {
+    headers: {
+      accept: "text/html,application/xhtml+xml",
+      "user-agent": USERAGENT,
+    },
+  });
+
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new ObservadorMediaError({
+      message: `Observador request failed: ${response.status}`,
+    });
+  }
+
+  const html = yield* response.text;
+  return yield* Effect.promise(() => parsePage(html));
+}).pipe(Effect.withSpan("observadorMedia.get"));

@@ -1,6 +1,5 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
-import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import type { Plugin } from "vite";
 import cloudflareConfig from "./cloudflare.config.ts";
@@ -71,18 +70,14 @@ export default defineConfig({
     }),
   ],
   resolve: {
-    alias: {
-      "@coverflex": resolve(import.meta.dirname, "src/coverflex/index.ts"),
-      "@email": resolve(import.meta.dirname, "src/email/index.ts"),
-      // Specific aliases must precede the matching prefix alias.
-      "@rss/common": resolve(import.meta.dirname, "src/rss/common.ts"),
-      "@rss/healthcheck": resolve(import.meta.dirname, "src/rss/healthcheck.ts"),
-      "@rss/mangaDex": resolve(import.meta.dirname, "src/rss/mangaDex.ts"),
-      "@rss/types": resolve(import.meta.dirname, "src/rss/types.ts"),
-      // Keep this prefix alias after all specific RSS aliases.
-      "@rss": resolve(import.meta.dirname, "src/rss/index.ts"),
-      "@types": resolve(import.meta.dirname, "src/types.ts"),
-      "@x": resolve(import.meta.dirname, "src/x/index.ts"),
-    },
+    // Resolve the `@email`, `@rss`, and other path aliases from tsconfig.json.
+    tsconfigPaths: true,
+  },
+  test: {
+    // With one isolate per test file, the pool's second isolate that loads the
+    // Effect app layer exits during startup ("Worker exited unexpectedly during
+    // started state"); the cause is not identified. Reusing isolates avoids it.
+    // Test files clean up the KV keys and fetch mocks they use.
+    isolate: false,
   },
 });

@@ -1,5 +1,6 @@
+import { Effect } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, decodeHtmlEntities, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const BASE_URL = "https://anteestreias.blogspot.com";
@@ -159,14 +160,12 @@ export function parse(htmlText: string): RSSData {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(API_URL, {
+export const get = Effect.map(
+  getText(API_URL, {
     headers: {
       accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       "user-agent": USERAGENT,
     },
-  });
-
-  const htmlText = await response.text();
-  return parse(htmlText);
-}
+  }),
+  parse,
+);

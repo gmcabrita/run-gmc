@@ -1,93 +1,87 @@
-import {
-  array,
-  literal,
-  looseObject,
-  nullish,
-  number,
-  object,
-  record,
-  string,
-  unknown,
-  variant,
-} from "valibot";
-import type { InferOutput } from "valibot";
+import { Schema } from "effect";
 
-export const CoverflexAuthResponseSchema = object({
-  refresh_token: string(),
-  token: string(),
+export const CoverflexAuthResponseSchema = Schema.Struct({
+  refresh_token: Schema.String,
+  token: Schema.String,
 });
 
 // The renew endpoint (POST employee/sessions/renew) answers with a different shape than login:
 // { "data": { "access_token": "…", "refresh_token": "…" } }
-export const CoverflexRenewResponseSchema = object({
-  data: object({
-    access_token: string(),
-    refresh_token: string(),
+export const CoverflexRenewResponseSchema = Schema.Struct({
+  data: Schema.Struct({
+    access_token: Schema.String,
+    refresh_token: Schema.String,
   }),
 });
 
-const CoverflexFileSchema = object({
-  name: string(),
-  slug: string(),
-  url: string(),
+const CoverflexFileSchema = Schema.Struct({
+  name: Schema.String,
+  slug: Schema.String,
+  url: Schema.String,
 });
 
-const CoverflexProductSchema = object({
-  files: array(CoverflexFileSchema),
-  slug: string(),
+const CoverflexProductSchema = Schema.Struct({
+  files: Schema.Array(CoverflexFileSchema),
+  slug: Schema.String,
 });
 
-export const CoverflexTechnologyResponseSchema = object({
-  benefit: object({
-    products: array(CoverflexProductSchema),
-    slug: string(),
+export const CoverflexTechnologyResponseSchema = Schema.Struct({
+  benefit: Schema.Struct({
+    products: Schema.Array(CoverflexProductSchema),
+    slug: Schema.String,
   }),
 });
 
-export const CoverflexPocketsResponseSchema = object({
-  pockets: array(
-    object({
-      balance: object({
-        amount: number(),
+export const CoverflexPocketsResponseSchema = Schema.Struct({
+  pockets: Schema.Array(
+    Schema.Struct({
+      balance: Schema.Struct({
+        amount: Schema.Finite,
       }),
-      type: string(),
+      type: Schema.String,
     }),
   ),
 });
 
-export type CoverflexAuthResponse = InferOutput<typeof CoverflexAuthResponseSchema>;
-export type CoverflexRenewResponse = InferOutput<typeof CoverflexRenewResponseSchema>;
+export type CoverflexAuthResponse = typeof CoverflexAuthResponseSchema.Type;
+export type CoverflexRenewResponse = typeof CoverflexRenewResponseSchema.Type;
 
-const CoverflexDiscountFieldsSchema = {
-  category: string(),
-  conditions_links: nullish(looseObject({ pt_pt: nullish(string()) })),
-  id: string(),
-  logo_url: nullish(string()),
+const CoverflexDiscountFields = {
+  category: Schema.String,
+  conditions_links: Schema.optional(
+    Schema.NullOr(Schema.Struct({ pt_pt: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
+  id: Schema.String,
+  logo_url: Schema.optional(Schema.NullOr(Schema.String)),
   // Also the key of the discount texts in the translations file.
-  partner_name: string(),
-  promo_code: nullish(string()),
+  partner_name: Schema.String,
+  promo_code: Schema.optional(Schema.NullOr(Schema.String)),
 };
 
-const CoverflexDiscountSchema = variant("type", [
+const CoverflexDiscountSchema = Schema.Union([
   // `value` is the percentage as text, for example "25".
-  looseObject({ ...CoverflexDiscountFieldsSchema, type: literal("percentage"), value: string() }),
+  Schema.Struct({
+    ...CoverflexDiscountFields,
+    type: Schema.Literal("percentage"),
+    value: Schema.String,
+  }),
   // `amount` is in cents, for example 25000 for 250 EUR.
-  looseObject({
-    ...CoverflexDiscountFieldsSchema,
-    type: literal("amount"),
-    value: object({ amount: number(), currency: string() }),
+  Schema.Struct({
+    ...CoverflexDiscountFields,
+    type: Schema.Literal("amount"),
+    value: Schema.Struct({ amount: Schema.Finite, currency: Schema.String }),
   }),
 ]);
 
-export const CoverflexDiscountsResponseSchema = object({
-  discounts: object({
-    list: array(CoverflexDiscountSchema),
+export const CoverflexDiscountsResponseSchema = Schema.Struct({
+  discounts: Schema.Struct({
+    list: Schema.Array(CoverflexDiscountSchema),
   }),
 });
 
 // Flat map of translation keys, for example `wallet.discounts.<partner_name>.title`.
 // Most values are strings, but some are arrays or objects.
-export const CoverflexTranslationsSchema = record(string(), unknown());
+export const CoverflexTranslationsSchema = Schema.Record(Schema.String, Schema.Unknown);
 
-export type CoverflexDiscount = InferOutput<typeof CoverflexDiscountSchema>;
-export type CoverflexTranslations = InferOutput<typeof CoverflexTranslationsSchema>;
+export type CoverflexDiscount = typeof CoverflexDiscountSchema.Type;
+export type CoverflexTranslations = typeof CoverflexTranslationsSchema.Type;

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { USERAGENT } from "@rss/common";
-import { parse, scrapeMediaApi } from "./dnMedia";
+import { runTest } from "../../testing";
+import { get, parse } from "./dnMedia";
 
 const API_URL =
   "https://www.dn.pt/api/v1/collections/media-geral?item-type=story&offset=0&limit=20";
@@ -49,17 +50,11 @@ function createApiResponse() {
   });
 }
 
-function readFetchUrl(input: RequestInfo | URL): string {
-  return new Request(input).url;
-}
-
-const failedFetcher: typeof fetch = async () => new Response(null, { status: 503 });
-const invalidPayloadFetcher: typeof fetch = async () =>
-  new Response(JSON.stringify({ items: "invalid" }), {
-    headers: { "Content-Type": "application/json" },
+describe("dnMedia scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
-describe("dnMedia scraper", () => {
   it("parses DN media entries", () => {
     const result = parse(apiResponse);
 
@@ -160,16 +155,16 @@ describe("dnMedia scraper", () => {
 
   it("fetches the DN media API", async () => {
     const requests: Array<Request> = [];
-    const fetchFn: typeof fetch = async (input, init) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       requests.push(new Request(input, init));
       return createApiResponse();
-    };
+    });
 
-    const result = await scrapeMediaApi(fetchFn);
+    const result = await runTest(get);
 
     expect(requests).toHaveLength(1);
     const request = requests[0];
-    expect(readFetchUrl(request)).toBe(API_URL);
+    expect(request.url).toBe(API_URL);
     expect(request.headers.get("accept")).toBe("application/json, text/plain, */*");
     expect(request.headers.get("referer")).toBe("https://www.dn.pt/media-geral");
     expect(request.headers.get("user-agent")).toBe(USERAGENT);
@@ -177,10 +172,18 @@ describe("dnMedia scraper", () => {
   });
 
   it("returns an empty feed for an invalid API payload", async () => {
-    await expect(scrapeMediaApi(invalidPayloadFetcher)).resolves.toMatchObject({ entries: [] });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ items: "invalid" }), {
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    await expect(runTest(get)).resolves.toMatchObject({ entries: [] });
   });
 
   it("reports failed API requests", async () => {
-    await expect(scrapeMediaApi(failedFetcher)).rejects.toThrow("DN media request failed: 503");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 503 }));
+
+    await expect(runTest(get)).rejects.toThrow("DN media request failed: 503");
   });
 });

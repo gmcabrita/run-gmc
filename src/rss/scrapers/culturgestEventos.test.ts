@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { USERAGENT } from "@rss/common";
-import { parse, scrape } from "./culturgestEventos";
+import { runTest } from "../../testing";
+import { CulturgestEventosError, get, parse } from "./culturgestEventos";
 
 const html = `
   <article class="events-item js-masonryItem ">
@@ -83,8 +85,12 @@ function createResponse() {
 }
 
 describe("culturgestEventos scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("parses event cards from the ajax HTML", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.culturgest.pt/pt/programacao/por-evento/");
     expect(result.link).toBe("https://www.culturgest.pt/pt/programacao/por-evento/");
@@ -95,7 +101,7 @@ describe("culturgestEventos scraper", () => {
   });
 
   it("extracts titles, dates, tags and images", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.entries[0]).toEqual({
       datetime: new Date("2026-03-25T00:00:00.000Z"),
@@ -126,23 +132,28 @@ describe("culturgestEventos scraper", () => {
   });
 
   it("sends the mandatory ajax header", async () => {
-    let requestInput: RequestInfo | URL | undefined;
-    let requestInit: RequestInit | undefined;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => createResponse());
 
-    const fetchFn: typeof fetch = async (input, init) => {
-      requestInput = input;
-      requestInit = init;
-      return createResponse();
-    };
+    const result = await runTest(get);
 
-    await scrape(fetchFn);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const request = new Request(...(fetchSpy.mock.calls[0] ?? [""]));
+    expect(request.url).toBe("https://www.culturgest.pt/pt/programacao/schedule/events/");
+    expect(request.headers.get("X-Requested-With")).toBe("XMLHttpRequest");
+    expect(request.headers.get("user-agent")).toBe(USERAGENT);
+    expect(result.entries).toHaveLength(3);
+  });
 
-    expect(requestInput && new Request(requestInput).url).toBe(
-      "https://www.culturgest.pt/pt/programacao/schedule/events/",
+  it("reports failed requests", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(null, { status: 503, statusText: "Service Unavailable" }),
     );
 
-    const headers = new Headers(requestInit?.headers);
-    expect(headers.get("X-Requested-With")).toBe("XMLHttpRequest");
-    expect(headers.get("user-agent")).toBe(USERAGENT);
+    const error = await runTest(Effect.flip(get));
+
+    expect(error).toBeInstanceOf(CulturgestEventosError);
+    expect(error.message).toBe(
+      "503: Service Unavailable - https://www.culturgest.pt/pt/programacao/schedule/events/",
+    );
   });
 });

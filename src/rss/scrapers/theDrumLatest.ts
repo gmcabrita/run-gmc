@@ -1,5 +1,6 @@
+import { Clock, Effect, Schema } from "effect";
+import { HttpClient } from "effect/http";
 import { consume, isValidRSSEntry, WHATSAPP_USER_AGENT } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const BASE_URL = "https://www.thedrum.com/latest";
@@ -92,7 +93,7 @@ export function parseReleaseDate(releaseText: string, now: Date = new Date()): D
   return parseRelativeDate(normalized, now) ?? parseAbsoluteDate(normalized);
 }
 
-export async function parse(response: Response, now: Date = new Date()): Promise<RSSData> {
+export async function parse(html: string, now: Date): Promise<RSSData> {
   const entries: Array<TheDrumDraftEntry> = [];
   let currentEntry: TheDrumDraftEntry | null = null;
 
@@ -156,7 +157,7 @@ export async function parse(response: Response, now: Date = new Date()): Promise
       },
     });
 
-  const body = rewriter.transform(response).body;
+  const body = rewriter.transform(new Response(html)).body;
   if (!body) {
     throw new Error("Missing response body");
   }
@@ -195,17 +196,22 @@ const REQUEST_HEADERS = {
   "user-agent": WHATSAPP_USER_AGENT,
 };
 
-export async function scrape(fetcher: typeof fetch = fetch): Promise<RSSData> {
-  const response = await fetcher(BASE_URL, { headers: REQUEST_HEADERS });
+export class TheDrumLatestError extends Schema.TaggedError<
+  TheDrumLatestError,
+  { readonly brand: unique symbol }
+>()("TheDrumLatestError", { message: Schema.String }) {}
+
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.get(BASE_URL, { headers: REQUEST_HEADERS });
   // A 202 response is the WAF challenge page. Fail loudly so the feed does not
   // silently go empty.
   if (response.status !== 200) {
-    throw new Error(`The Drum request failed with status ${response.status}`);
+    return yield* new TheDrumLatestError({
+      message: `The Drum request failed with status ${response.status}`,
+    });
   }
 
-  return parse(response);
-}
-
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  return scrape();
-}
+  const html = yield* response.text;
+  const now = new Date(yield* Clock.currentTimeMillis);
+  return yield* Effect.promise(() => parse(html, now));
+}).pipe(Effect.withSpan("theDrumLatest.get"));

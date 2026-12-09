@@ -1,10 +1,10 @@
+import { Schema } from "effect";
 import { describe, it, expect } from "vitest";
-import { parse as parseValibot } from "valibot";
 import { BaremeRadioRankPayloadSchema, parse, parseWaveDate } from "./marktestBaremeRadioRank";
 import json from "./__fixtures__/marktest-bareme-radio-rank.json";
 
 describe("marktestBaremeRadioRank scraper", () => {
-  const result = parse(parseValibot(BaremeRadioRankPayloadSchema, json));
+  const result = parse(Schema.decodeSync(BaremeRadioRankPayloadSchema)(json));
 
   it("returns feed metadata", () => {
     expect(result.id).toBe("https://www.marktest.com/BaremeRadioRank/");

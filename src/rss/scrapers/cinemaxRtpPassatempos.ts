@@ -1,7 +1,8 @@
+import { Effect } from "effect";
+import { Mailer } from "@email";
+import { getText } from "@platform/http";
 import { USERAGENT, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { idempotentSendEmail } from "@email";
 
 const FEED_URL = "https://cinemax.rtp.pt/passatempos/feed/";
 const SITE_URL = "https://cinemax.rtp.pt/passatempos/";
@@ -112,8 +113,7 @@ function entryFromItem(itemXml: string): RSSEntry | undefined {
   return isValidRSSEntry(entry) ? entry : undefined;
 }
 
-export async function parse(response: Response): Promise<RSSData> {
-  const xml = await response.text();
+export function parse(xml: string): RSSData {
   const channel = tagText(xml, "channel") ?? xml;
   const entries = Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g))
     .map((match) => match[1])
@@ -134,25 +134,25 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx?: ScraperContext): Promise<RSSData> {
-  const response = await fetch(FEED_URL, {
+export const get = Effect.map(
+  getText(FEED_URL, {
     headers: {
       "Content-Type": "application/rss+xml",
       "user-agent": USERAGENT,
     },
-  });
+  }),
+  parse,
+);
 
-  return parse(response);
-}
-
-export async function sendCinemaxRtpPassatemposEntriesByEmail(env: Env) {
-  const data = await get();
+export const sendCinemaxRtpPassatemposEntriesByEmail = Effect.gen(function* () {
+  const mailer = yield* Mailer;
+  const data = yield* get;
   const unfinishedEntries = data.entries.filter(
     (entry) => !entry.title.includes(FINISHED_TITLE_MARKER),
   );
 
   for (const entry of unfinishedEntries) {
-    await idempotentSendEmail(env, {
+    yield* mailer.sendIdempotent({
       body: `<h2><a href="${entry.link}">${entry.title}</a></h2>
               ${entry.text ? `<p>${entry.text}</p>` : ""}${entry.imageURL ? `<br><img src="${entry.imageURL}"></img>` : ""}`.trim(),
       idempotencyKey: `cinemax-rtp-passatempos-${entry.id}`,
@@ -162,4 +162,4 @@ export async function sendCinemaxRtpPassatemposEntriesByEmail(env: Env) {
   }
 
   return data;
-}
+}).pipe(Effect.withSpan("cinemaxRtpPassatempos.sendEntriesByEmail"));

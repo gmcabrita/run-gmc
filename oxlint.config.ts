@@ -1,4 +1,5 @@
 import cloudflareConfig from "@cloudflare/oxlint-config";
+import { recommended as effectRecommended } from "@effect/tsgo/oxlint-presets";
 // package.json pins @nkzw/oxlint-config to the exact version that
 // @cloudflare/oxlint-config depends on. A second copy makes oxlint fail with
 // "Plugin name ... is already registered".
@@ -15,7 +16,7 @@ export default defineConfig({
     node: true,
     worker: true,
   },
-  extends: [nkzwConfig, cloudflareConfig],
+  extends: [nkzwConfig, cloudflareConfig, effectRecommended],
   ignorePatterns: [
     ".agent/**",
     ".agents/**",
@@ -32,7 +33,7 @@ export default defineConfig({
   ],
   overrides: [
     {
-      files: ["bin/**/*.ts", "src/email/**/*.ts", "src/index.ts"],
+      files: ["bin/**/*.ts", "src/index.ts", "src/runtime.ts"],
       rules: {
         "no-console": "off",
       },
@@ -40,5 +41,7 @@ export default defineConfig({
   ],
   rules: {
     complexity: ["error", { max: 12 }],
+    // The Worker is built on effect/http and effect/http-api, which Effect marks unstable.
+    "effecttsgo/unstable-api-usage": "off",
   },
 });

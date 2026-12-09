@@ -1,6 +1,6 @@
-import { env } from "cloudflare:workers";
+import { Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parse, ValiError } from "valibot";
+import { makeTestLayer, runTest } from "../testing";
 import {
   buildListMembersUrl,
   createTextListSource,
@@ -10,11 +10,15 @@ import {
   UNAVAILABLE_LIST_MESSAGE,
 } from "./blocklistSources";
 import { parseScreenName, parseUserId } from "./blocklist";
+import type { BlocklistSource } from "./blocklist";
 import { XListMembersResponseSchema } from "./schemas";
 import firstPage from "./__fixtures__/list-members-page.json";
 import lastPage from "./__fixtures__/list-members-last-page.json";
 
-const testEnv = { ...env, X_BEARER: "bearer", X_COOKIE: "ct0=csrf; auth_token=token" };
+const testLayer = makeTestLayer({ X_BEARER: "bearer", X_COOKIE: "ct0=csrf; auth_token=token" });
+
+const fetchTargets = (source: BlocklistSource) => runTest(source.fetchTargets, testLayer);
+const parseListMembersResponse = Schema.decodeUnknownSync(XListMembersResponseSchema);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -27,14 +31,15 @@ describe("createTextListSource", () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response("KaiBGR\ngrok\n\n"));
-    expect(await source.fetchTargets(testEnv)).toEqual({
+    expect(await fetchTargets(source)).toEqual({
       invalid: [],
       targets: [
         { kind: "screenName", screenName: "kaibgr" },
         { kind: "screenName", screenName: "grok" },
       ],
     });
-    expect(fetchSpy).toHaveBeenCalledWith("https://example.com/usernames.txt");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(new Request(fetchSpy.mock.calls[0][0]).url).toBe("https://example.com/usernames.txt");
   });
 
   it("parses a user ID list and reports invalid lines", async () => {
@@ -42,7 +47,7 @@ describe("createTextListSource", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(
       async () => new Response("2111879261669957632\r\nnot-an-id\n"),
     );
-    expect(await idSource.fetchTargets(testEnv)).toEqual({
+    expect(await fetchTargets(idSource)).toEqual({
       invalid: ["not-an-id"],
       targets: [{ kind: "userId", userId: "2111879261669957632" }],
     });
@@ -50,7 +55,7 @@ describe("createTextListSource", () => {
 
   it("throws on HTTP errors", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("", { status: 500 }));
-    await expect(source.fetchTargets(testEnv)).rejects.toThrow("HTTP 500");
+    await expect(fetchTargets(source)).rejects.toThrow("HTTP 500");
   });
 });
 
@@ -64,7 +69,7 @@ describe("nobotsSource", () => {
         { h: "bad name", s: 99 },
       ]),
     );
-    expect(await nobotsSource.fetchTargets(testEnv)).toEqual({
+    expect(await fetchTargets(nobotsSource)).toEqual({
       invalid: ["bad name"],
       targets: [
         { kind: "screenName", screenName: "ultrademic" },
@@ -75,20 +80,20 @@ describe("nobotsSource", () => {
 
   it("throws on HTTP errors", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("", { status: 500 }));
-    await expect(nobotsSource.fetchTargets(testEnv)).rejects.toThrow("HTTP 500");
+    await expect(fetchTargets(nobotsSource)).rejects.toThrow("HTTP 500");
   });
 });
 
 describe("X list members source", () => {
   it("reads user IDs and the bottom cursor", () => {
-    expect(parseListMembersPage(parse(XListMembersResponseSchema, firstPage))).toEqual({
+    expect(parseListMembersPage(parseListMembersResponse(firstPage))).toEqual({
       nextCursor: "0|2117421357531660232",
       userIds: ["2115838373319307264", "2111907862699995136"],
     });
   });
 
   it("ends on a page with no members", () => {
-    expect(parseListMembersPage(parse(XListMembersResponseSchema, lastPage))).toEqual({
+    expect(parseListMembersPage(parseListMembersResponse(lastPage))).toEqual({
       nextCursor: undefined,
       userIds: [],
     });
@@ -109,7 +114,7 @@ describe("X list members source", () => {
       .mockImplementationOnce(async () => Response.json(firstPage))
       .mockImplementationOnce(async () => Response.json(lastPage));
 
-    expect(await createXListMembersSource("123").fetchTargets(testEnv)).toEqual({
+    expect(await fetchTargets(createXListMembersSource("123"))).toEqual({
       invalid: [],
       targets: [
         { kind: "userId", userId: "2115838373319307264" },
@@ -127,7 +132,7 @@ describe("X list members source", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       Response.json({ data: { list: { members_timeline: {} } } }),
     );
-    expect(await createXListMembersSource("123").fetchTargets(testEnv)).toEqual({
+    expect(await fetchTargets(createXListMembersSource("123"))).toEqual({
       invalid: [UNAVAILABLE_LIST_MESSAGE],
       targets: [],
     });
@@ -139,18 +144,20 @@ describe("X list members source", () => {
       .mockImplementationOnce(async () =>
         Response.json({ data: { list: { members_timeline: {} } } }),
       );
-    await expect(createXListMembersSource("123").fetchTargets(testEnv)).rejects.toThrow(
+    await expect(fetchTargets(createXListMembersSource("123"))).rejects.toThrow(
       "no members timeline on page 2",
     );
   });
 
   it("throws when the response has no list", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ data: {} }));
-    await expect(createXListMembersSource("123").fetchTargets(testEnv)).rejects.toThrow(ValiError);
+    await expect(fetchTargets(createXListMembersSource("123"))).rejects.toSatisfy(
+      Schema.isSchemaError,
+    );
   });
 
   it("throws on HTTP errors", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("", { status: 429 }));
-    await expect(createXListMembersSource("123").fetchTargets(testEnv)).rejects.toThrow("HTTP 429");
+    await expect(fetchTargets(createXListMembersSource("123"))).rejects.toThrow("HTTP 429");
   });
 });

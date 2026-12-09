@@ -1,8 +1,7 @@
+import { Effect, Schema } from "effect";
+import { HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 import { USERAGENT, isValidRSSEntry, consume } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { array, looseObject, nullish, parse as parseValibot, string } from "valibot";
-import type { InferOutput } from "valibot";
 
 const BASE_URL = "https://gaming.amazon.com/home";
 const GRAPHQL_URL = "https://gaming.amazon.com/graphql";
@@ -108,24 +107,24 @@ fragment Item on Item {
   __typename
 }`;
 
-const PrimeGamingPayloadSchema = looseObject({
-  data: looseObject({
-    games: looseObject({
-      items: array(
-        looseObject({
-          assets: looseObject({
-            externalClaimLink: nullish(string()),
-            id: string(),
-            title: nullish(string()),
+const PrimeGamingPayloadSchema = Schema.Struct({
+  data: Schema.Struct({
+    games: Schema.Struct({
+      items: Schema.Array(
+        Schema.Struct({
+          assets: Schema.Struct({
+            externalClaimLink: Schema.optional(Schema.NullOr(Schema.String)),
+            id: Schema.String,
+            title: Schema.optional(Schema.NullOr(Schema.String)),
           }),
-          offers: array(looseObject({ startTime: string() })),
+          offers: Schema.Array(Schema.Struct({ startTime: Schema.String })),
         }),
       ),
     }),
   }),
 });
 
-type PrimeGamingPayload = InferOutput<typeof PrimeGamingPayloadSchema>;
+type PrimeGamingPayload = typeof PrimeGamingPayloadSchema.Type;
 
 export function parse(json: PrimeGamingPayload): RSSData {
   const entries: Array<RSSEntry> = json.data.games.items
@@ -164,13 +163,7 @@ export function parse(json: PrimeGamingPayload): RSSData {
   };
 }
 
-async function fetchCsrfTokenAndCookie(): Promise<{ cookie: string; csrfToken: string }> {
-  const initialResponse = await fetch(BASE_URL);
-  const cookie = (initialResponse.headers.get("set-cookie") ?? "")
-    .split("Secure, ")
-    .map((item: string) => item.split(";")[0])
-    .join("; ");
-
+async function parseCsrfToken(html: string): Promise<string> {
   let csrfToken = "";
 
   const rewriter = new HTMLRewriter().on('input[name*="csrf-key"]', {
@@ -179,22 +172,37 @@ async function fetchCsrfTokenAndCookie(): Promise<{ cookie: string; csrfToken: s
     },
   });
 
-  const rewritten = rewriter.transform(initialResponse);
-  await consume(rewritten.body);
+  await consume(rewriter.transform(new Response(html)).body);
 
-  return { cookie, csrfToken };
+  return csrfToken;
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const { cookie, csrfToken } = await fetchCsrfTokenAndCookie();
+const fetchCsrfTokenAndCookie = Effect.gen(function* () {
+  const initialResponse = yield* HttpClient.get(BASE_URL);
+  const cookie = (initialResponse.headers["set-cookie"] ?? "")
+    .split("Secure, ")
+    .map((item: string) => item.split(";")[0])
+    .join("; ");
 
-  const response = await fetch(GRAPHQL_URL, {
-    body: JSON.stringify({
-      extensions: {},
-      operationName: "OffersContext_Offers_And_Items",
-      query: GRAPHQL_QUERY,
-      variables: { pageSize: 999 },
-    }),
+  const html = yield* initialResponse.text;
+  const csrfToken = yield* Effect.promise(() => parseCsrfToken(html));
+
+  return { cookie, csrfToken };
+});
+
+export const get = Effect.gen(function* () {
+  const { cookie, csrfToken } = yield* fetchCsrfTokenAndCookie;
+
+  const response = yield* HttpClient.post(GRAPHQL_URL, {
+    body: HttpBody.text(
+      JSON.stringify({
+        extensions: {},
+        operationName: "OffersContext_Offers_And_Items",
+        query: GRAPHQL_QUERY,
+        variables: { pageSize: 999 },
+      }),
+      "application/json",
+    ),
     headers: {
       accept: "*/*",
       "accept-language": "en-US,en;q=0.9",
@@ -214,9 +222,7 @@ export async function get(_ctx: ScraperContext): Promise<RSSData> {
       "sec-fetch-site": "same-origin",
       "user-agent": USERAGENT,
     },
-    method: "POST",
   });
 
-  const json = parseValibot(PrimeGamingPayloadSchema, await response.json());
-  return parse(json);
-}
+  return parse(yield* HttpClientResponse.schemaBodyJson(PrimeGamingPayloadSchema)(response));
+}).pipe(Effect.withSpan("primeFreeGames.get"));

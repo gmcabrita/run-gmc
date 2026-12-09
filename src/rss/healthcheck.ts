@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+
 export const rssHealthcheckExcludedPaths = new Set([
   "/rss.x",
   "/rss.cacheAgendaLx",
@@ -22,7 +24,9 @@ export interface RssHealthcheckFetchResult {
   statusCode: number;
 }
 
-export type FetchRssHealthcheckUrl = (url: string) => Promise<RssHealthcheckFetchResult>;
+export type FetchRssHealthcheckUrl<R> = (
+  url: string,
+) => Effect.Effect<RssHealthcheckFetchResult, Error, R>;
 
 export interface RssHealthcheckFailure {
   statusCode: number;
@@ -98,55 +102,35 @@ export function rssFeedHasAtLeastOneEntry(body: string): boolean {
   return /<item(?:\s|>)/.test(body);
 }
 
-export async function runRssHealthcheck(
+export const runRssHealthcheck = <R>(
   paths: ReadonlyArray<string>,
   origin: string,
-  fetchUrl: FetchRssHealthcheckUrl,
+  fetchUrl: FetchRssHealthcheckUrl<R>,
   extraUrls: ReadonlyArray<string> = [],
-): Promise<RssHealthcheckResponse> {
-  const checks: Array<Promise<RssHealthcheckResult>> = [
-    ...paths.map(async (path) => {
-      const url = new URL(path, origin).toString();
+): Effect.Effect<RssHealthcheckResponse, never, R> => {
+  const check = (url: string, passed: (response: RssHealthcheckFetchResult) => boolean) =>
+    fetchUrl(url).pipe(
+      Effect.map((response): RssHealthcheckResult => ({
+        passed: passed(response),
+        statusCode: response.statusCode,
+        url,
+      })),
+      Effect.catchCause(() => Effect.succeed({ passed: false, statusCode: 500, url })),
+    );
 
-      try {
-        const response = await fetchUrl(url);
-
-        return {
-          passed: response.ok && rssFeedHasAtLeastOneEntry(response.body),
-          statusCode: response.statusCode,
-          url,
-        };
-      } catch {
-        return {
-          passed: false,
-          statusCode: 500,
-          url,
-        };
-      }
-    }),
-    ...extraUrls.map(async (url) => {
-      try {
-        const response = await fetchUrl(url);
-
-        return {
-          passed: response.ok,
-          statusCode: response.statusCode,
-          url,
-        };
-      } catch {
-        return {
-          passed: false,
-          statusCode: 500,
-          url,
-        };
-      }
-    }),
-  ];
-
-  const results = await Promise.all(checks);
-
-  return summarizeRssHealthcheck(results);
-}
+  return Effect.all(
+    [
+      ...paths.map((path) =>
+        check(
+          new URL(path, origin).toString(),
+          (response) => response.ok && rssFeedHasAtLeastOneEntry(response.body),
+        ),
+      ),
+      ...extraUrls.map((url) => check(url, (response) => response.ok)),
+    ],
+    { concurrency: "unbounded" },
+  ).pipe(Effect.map(summarizeRssHealthcheck));
+};
 
 export function summarizeRssHealthcheck(
   results: ReadonlyArray<RssHealthcheckResult>,

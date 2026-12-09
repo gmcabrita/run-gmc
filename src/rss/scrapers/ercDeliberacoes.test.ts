@@ -14,11 +14,7 @@ describe("ercDeliberacoes scraper", () => {
   });
 
   it("parses deliberacoes from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.erc.pt/pt/deliberacoes/deliberacoes-erc/");
     expect(result.link).toBe("https://www.erc.pt/pt/deliberacoes/deliberacoes-erc/");
@@ -36,11 +32,7 @@ describe("ercDeliberacoes scraper", () => {
   });
 
   it("extracts all entries from the page", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // Verify each entry has required fields
     for (const entry of result.entries) {
@@ -51,11 +43,7 @@ describe("ercDeliberacoes scraper", () => {
   });
 
   it("excludes Tópicos from entry text", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // Verify no entry text contains "Tópicos:" (decoded or HTML entity encoded)
     for (const entry of result.entries) {

@@ -1,5 +1,6 @@
+import { Effect } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const BASE_URL = "https://auto-regulacaopublicitaria.pt/deliberacoes/";
@@ -91,7 +92,7 @@ function parsePortugueseDate(value: string): Date | undefined {
   return new Date(year, month - 1, day);
 }
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const entries: Array<AutoRegulacaoPublicitariaDraftEntry> = [];
 
   const rewriter = new HTMLRewriter()
@@ -141,7 +142,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  const transformed = rewriter.transform(response);
+  const transformed = rewriter.transform(new Response(html));
   if (!transformed.body) {
     throw new Error("Missing response body");
   }
@@ -178,13 +179,9 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(BASE_URL, {
-    headers: {
-      accept: "text/html",
-      "user-agent": USERAGENT,
-    },
-  });
-
-  return parse(response);
-}
+export const get = getText(BASE_URL, {
+  headers: {
+    accept: "text/html",
+    "user-agent": USERAGENT,
+  },
+}).pipe(Effect.flatMap((html) => Effect.promise(() => parse(html))));

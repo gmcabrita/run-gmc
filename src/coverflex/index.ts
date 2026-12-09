@@ -1,20 +1,18 @@
-import type { Hono } from "hono";
-import { getAuthenticationToken } from "./util";
-import { privateBasicAuth } from "../privateBasicAuth";
-import { parse } from "valibot";
-import { CoverflexPocketsResponseSchema } from "./schemas";
+import { Effect } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { getAppleCatalogueFile, sendAppleCatalogueByEmail } from "./catalogue";
 import { sendNewCoverflexDiscountsByEmail } from "./discounts";
+import { CoverflexPocketsResponseSchema } from "./schemas";
+import { CoverflexError, getAuthenticationToken } from "./util";
 
-export { sendAppleCatalogueByEmail, sendNewCoverflexDiscountsByEmail };
+export { getAppleCatalogueFile, sendAppleCatalogueByEmail, sendNewCoverflexDiscountsByEmail };
 
-async function getCoverflexBudget(env: Env) {
-  const url = "https://menhir-api.coverflex.com/api/employee/pockets";
-  const options = {
+export const getCoverflexBudget = Effect.gen(function* () {
+  const response = yield* HttpClient.get("https://menhir-api.coverflex.com/api/employee/pockets", {
     headers: {
       accept: "application/json, text/plain, */*",
       "accept-language": "en-US,en;q=0.9,pt-PT;q=0.8,pt;q=0.7",
-      authorization: `Bearer ${await getAuthenticationToken(env)}`,
+      authorization: `Bearer ${yield* getAuthenticationToken}`,
       "cache-control": "no-cache",
       pragma: "no-cache",
       priority: "u=1, i",
@@ -28,44 +26,20 @@ async function getCoverflexBudget(env: Env) {
       "x-coverflex-language": "en-GB",
       "x-coverflex-version": "1.218.3",
     },
-    method: "GET",
-  };
-
-  const response = await fetch(url, options);
+  });
 
   if (response.status !== 200) {
-    throw new Error(`Error:  ${response.status}`);
+    return yield* new CoverflexError({ message: `Error:  ${response.status}` });
   }
 
-  const json = parse(CoverflexPocketsResponseSchema, await response.json());
+  const json = yield* HttpClientResponse.schemaBodyJson(CoverflexPocketsResponseSchema)(response);
   const pocket = json.pockets.find((pocket) => pocket.type === "meals");
 
   if (!pocket) {
-    throw new Error("Meals pocket not found");
+    return yield* new CoverflexError({ message: "Meals pocket not found" });
   }
 
   const currentBudget = pocket.balance.amount / 100;
 
   return { budget: `${currentBudget}€` };
-}
-
-export function addCoverflexEndpoints(app: Hono<{ Bindings: Env }>) {
-  app.get("/coverflex.getBudget", privateBasicAuth, async (ctx) => {
-    ctx.header("Cache-Control", "no-cache, no-store, must-revalidate");
-    return ctx.json(await getCoverflexBudget(ctx.env));
-  });
-
-  app.get("/coverflex.getAppleCatalogue", privateBasicAuth, async (ctx) => {
-    return ctx.json(await getAppleCatalogueFile(ctx.env));
-  });
-
-  app.get("/coverflex.sendAppleCatalogueByEmail", privateBasicAuth, async (ctx) => {
-    await sendAppleCatalogueByEmail(ctx.env);
-
-    return ctx.text("");
-  });
-
-  app.get("/coverflex.sendNewDiscountsByEmail", privateBasicAuth, async (ctx) => {
-    return ctx.json(await sendNewCoverflexDiscountsByEmail(ctx.env));
-  });
-}
+}).pipe(Effect.withSpan("coverflex.getBudget"));

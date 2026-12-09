@@ -1,5 +1,6 @@
+import { Clock, Effect } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, isValidRSSEntry, consume } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 import type { FilmspotMovie } from "@types";
 
@@ -9,8 +10,10 @@ function dateToDateStringFilmspot(date: Date): string {
   return date.toISOString().split("T")[0].replaceAll("-", "");
 }
 
-function sevenDaysFromNow(): string {
-  return dateToDateStringFilmspot(new Date(new Date().setDate(new Date().getDate() + 7)));
+function sevenDaysFrom(now: Date): string {
+  const date = new Date(now);
+  date.setDate(date.getDate() + 7);
+  return dateToDateStringFilmspot(date);
 }
 
 function parseDateFilmspot(dateString: string): Date {
@@ -18,8 +21,8 @@ function parseDateFilmspot(dateString: string): Date {
   return new Date(`${dateStr.slice(0, 4)}-${dateStr.slice(4, 6)}-${dateStr.slice(6, 8)}`);
 }
 
-export async function parse(response: Response, maxDateStr?: string): Promise<RSSData> {
-  const maxDate = maxDateStr ?? sevenDaysFromNow();
+export async function parse(html: string, maxDateStr?: string): Promise<RSSData> {
+  const maxDate = maxDateStr ?? sevenDaysFrom(new Date());
   const movies: Array<FilmspotMovie> = [];
   let currentDateString = "";
   let currentDateText = "";
@@ -124,7 +127,7 @@ export async function parse(response: Response, maxDateStr?: string): Promise<RS
       },
     });
 
-  await consume(rewriter.transform(response).body);
+  await consume(rewriter.transform(new Response(html)).body);
 
   const entries: Array<RSSEntry> = movies.map((m) => {
     const link = `https://filmspot.pt${m.url ?? ""}`;
@@ -151,12 +154,8 @@ export async function parse(response: Response, maxDateStr?: string): Promise<RS
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(BASE_URL, {
-    headers: {
-      "user-agent": USERAGENT,
-    },
-  });
-
-  return parse(response);
-}
+export const get = Effect.gen(function* () {
+  const now = yield* Clock.currentTimeMillis;
+  const html = yield* getText(BASE_URL, { headers: { "user-agent": USERAGENT } });
+  return yield* Effect.promise(() => parse(html, sevenDaysFrom(new Date(now))));
+});

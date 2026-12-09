@@ -1,35 +1,28 @@
+import { Effect, Option, Schema } from "effect";
+import { HttpClient } from "effect/http";
 import { USERAGENT, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import {
-  array,
-  boolean,
-  fallback,
-  looseObject,
-  nullish,
-  optional,
-  safeParse,
-  string,
-  union,
-  unknown,
-} from "valibot";
-import type { InferOutput } from "valibot";
 
 const SITE_ORIGIN = "https://www.publico.pt";
 const SECTION_PATH = "/media";
 const BASE_URL = new URL(SECTION_PATH, SITE_ORIGIN).href;
 const API_URL = "https://www.publico.pt/api/list/media?page=1&size=20";
 
-type FetchFn = typeof fetch;
+// A missing or malformed optional field decodes to undefined instead of
+// rejecting the whole article.
+const optionalOrUndefined = <S extends Schema.Top>(schema: S) =>
+  Schema.optional(
+    Schema.NullishOr(schema).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined))),
+  );
 
-const OptionalTextSchema = fallback(nullish(string()), undefined);
-const OptionalBooleanSchema = fallback(nullish(boolean()), undefined);
-const PublicoTagListSchema = fallback(nullish(array(unknown())), undefined);
-const PublicoTagSchema = looseObject({
+const OptionalTextSchema = optionalOrUndefined(Schema.String);
+const OptionalBooleanSchema = optionalOrUndefined(Schema.Boolean);
+const PublicoTagListSchema = optionalOrUndefined(Schema.Array(Schema.Unknown));
+const PublicoTagSchema = Schema.Struct({
   isPrincipal: OptionalBooleanSchema,
   nome: OptionalTextSchema,
 });
-const PublicoArticlePayloadSchema = looseObject({
+const PublicoArticlePayloadSchema = Schema.Struct({
   cleanTitle: OptionalTextSchema,
   data: OptionalTextSchema,
   dataActualizacao: OptionalTextSchema,
@@ -46,18 +39,22 @@ const PublicoArticlePayloadSchema = looseObject({
   tituloNoticia: OptionalTextSchema,
   url: OptionalTextSchema,
 });
-const PublicoApiPayloadSchema = union([
-  array(unknown()),
-  looseObject({
-    data: optional(unknown()),
-    items: optional(unknown()),
-    results: optional(unknown()),
+const PublicoApiPayloadSchema = Schema.Union([
+  Schema.mutable(Schema.Array(Schema.Unknown)),
+  Schema.Struct({
+    data: Schema.optional(Schema.Unknown),
+    items: Schema.optional(Schema.Unknown),
+    results: Schema.optional(Schema.Unknown),
   }),
 ]);
 
-export type PublicoApiPayload = InferOutput<typeof PublicoApiPayloadSchema>;
-type PublicoArticlePayload = InferOutput<typeof PublicoArticlePayloadSchema>;
-type PublicoTagList = InferOutput<typeof PublicoTagListSchema>;
+const decodeTag = Schema.decodeUnknownOption(PublicoTagSchema);
+const decodeArticlePayload = Schema.decodeUnknownOption(PublicoArticlePayloadSchema);
+const decodeApiPayload = Schema.decodeUnknownOption(PublicoApiPayloadSchema);
+
+export type PublicoApiPayload = typeof PublicoApiPayloadSchema.Type;
+type PublicoArticlePayload = typeof PublicoArticlePayloadSchema.Type;
+type PublicoTagList = PublicoArticlePayload["tags"];
 
 interface PublicoArticle {
   datetime?: Date;
@@ -134,12 +131,12 @@ function parseDate(value: string | null | undefined): Date | undefined {
 
 function readPrimaryTagName(tags: PublicoTagList): string | undefined {
   for (const tag of tags ?? []) {
-    const tagResult = safeParse(PublicoTagSchema, tag);
-    if (!tagResult.success || tagResult.output.isPrincipal !== true) {
+    const tagResult = decodeTag(tag);
+    if (Option.isNone(tagResult) || tagResult.value.isPrincipal !== true) {
       continue;
     }
 
-    const name = normalizeWhitespace(tagResult.output.nome);
+    const name = normalizeWhitespace(tagResult.value.nome);
     if (name) {
       return name;
     }
@@ -200,26 +197,28 @@ function parseArticle(payload: PublicoArticlePayload): PublicoArticle | undefine
 function readArticles(payload: PublicoApiPayload): Array<PublicoArticle> {
   if (Array.isArray(payload)) {
     return payload.flatMap((item) => {
-      const articleResult = safeParse(PublicoArticlePayloadSchema, item);
-      if (articleResult.success) {
-        const article = parseArticle(articleResult.output);
+      const articleResult = decodeArticlePayload(item);
+      if (Option.isSome(articleResult)) {
+        const article = parseArticle(articleResult.value);
         if (article) {
           return [article];
         }
       }
 
-      const containerResult = safeParse(PublicoApiPayloadSchema, item);
-      return containerResult.success ? readArticles(containerResult.output) : [];
+      return Option.match(decodeApiPayload(item), {
+        onNone: () => [],
+        onSome: readArticles,
+      });
     });
   }
 
   for (const nestedPayload of [payload.items, payload.results, payload.data]) {
-    const containerResult = safeParse(PublicoApiPayloadSchema, nestedPayload);
-    if (!containerResult.success) {
+    const containerResult = decodeApiPayload(nestedPayload);
+    if (Option.isNone(containerResult)) {
       continue;
     }
 
-    const articles = readArticles(containerResult.output);
+    const articles = readArticles(containerResult.value);
     if (articles.length > 0) {
       return articles;
     }
@@ -254,22 +253,25 @@ export function parseApiResponse(payload: PublicoApiPayload): RSSData {
   return buildFeed(entries);
 }
 
-export async function scrapeMediaApi(fetchFn: FetchFn): Promise<RSSData> {
-  const response = await fetchFn(API_URL, {
+export class PublicoMediaError extends Schema.TaggedError<
+  PublicoMediaError,
+  { readonly brand: unique symbol }
+>()("PublicoMediaError", { message: Schema.String }) {}
+
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.get(API_URL, {
     headers: {
       accept: "application/json, text/plain, */*",
       "user-agent": USERAGENT,
     },
   });
 
-  if (!response.ok) {
-    throw new Error(`Público media request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new PublicoMediaError({
+      message: `Público media request failed: ${response.status}`,
+    });
   }
 
-  const payloadResult = safeParse(PublicoApiPayloadSchema, await response.json());
-  return parseApiResponse(payloadResult.success ? payloadResult.output : EMPTY_PUBLICO_PAYLOAD);
-}
-
-export async function get(_ctx: ScraperContext, fetchFn: FetchFn = fetch): Promise<RSSData> {
-  return scrapeMediaApi(fetchFn);
-}
+  const payload = decodeApiPayload(yield* response.json);
+  return parseApiResponse(Option.getOrElse(payload, () => EMPTY_PUBLICO_PAYLOAD));
+}).pipe(Effect.withSpan("publicoMedia.get"));

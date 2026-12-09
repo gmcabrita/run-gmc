@@ -4,11 +4,7 @@ import html from "./__fixtures__/jeremy-evans.html";
 
 describe("jeremyEvansBlog scraper", () => {
   it("parses blog posts from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://code.jeremyevans.net/");
     expect(result.link).toBe("https://code.jeremyevans.net/");
@@ -25,11 +21,7 @@ describe("jeremyEvansBlog scraper", () => {
   });
 
   it("extracts all entries from the page", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // Verify each entry has required fields
     for (const entry of result.entries) {

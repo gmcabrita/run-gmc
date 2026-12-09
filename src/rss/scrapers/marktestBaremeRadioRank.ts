@@ -1,32 +1,36 @@
+import { Effect, Schema } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { USERAGENT, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { array, looseObject, parse as parseValibot, record, string } from "valibot";
-import type { InferOutput } from "valibot";
 
 const PAGE_URL = "https://www.marktest.com/BaremeRadioRank/";
 // The page loads its data from this file. It is JSON with an .svg extension.
 const DATA_URL = "https://www.marktest.com/BaremeRadioRank/BR_Rank_dados.svg";
 
-const RankRowSchema = looseObject({
-  aud: string(),
-  emissora: string(),
-  reach: string(),
-  share: string(),
+const RankRowSchema = Schema.Struct({
+  aud: Schema.String,
+  emissora: Schema.String,
+  reach: Schema.String,
+  share: Schema.String,
 });
 
 // Keys are wave ("vaga") names such as "Setembro 2026 (Mai-Set)", oldest first.
-export const BaremeRadioRankPayloadSchema = record(
-  string(),
-  looseObject({
-    descricao: string(),
-    radios: array(RankRowSchema),
-    redes: array(RankRowSchema),
+export const BaremeRadioRankPayloadSchema = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    descricao: Schema.String,
+    radios: Schema.Array(RankRowSchema),
+    redes: Schema.Array(RankRowSchema),
   }),
 );
 
-type BaremeRadioRankPayload = InferOutput<typeof BaremeRadioRankPayloadSchema>;
-type RankRow = InferOutput<typeof RankRowSchema>;
+type BaremeRadioRankPayload = typeof BaremeRadioRankPayloadSchema.Type;
+type RankRow = typeof RankRowSchema.Type;
+
+export class MarktestBaremeRadioRankError extends Schema.TaggedError<
+  MarktestBaremeRadioRankError,
+  { readonly brand: unique symbol }
+>()("MarktestBaremeRadioRankError", { message: Schema.String }) {}
 
 const PORTUGUESE_MONTHS = [
   "janeiro",
@@ -73,7 +77,7 @@ function reachValue(row: RankRow): number {
 }
 
 // Matches the page: ranked rows by weekly reach (highest first), then summary rows.
-function sortRows(rows: Array<RankRow>): Array<RankRow> {
+function sortRows(rows: ReadonlyArray<RankRow>): Array<RankRow> {
   const summaryIndex = (row: RankRow) =>
     SUMMARY_ROW_NAMES.indexOf(row.emissora.trim().toLowerCase());
   const ranked = rows
@@ -85,7 +89,7 @@ function sortRows(rows: Array<RankRow>): Array<RankRow> {
   return [...ranked, ...summary];
 }
 
-function renderTable(nameHeader: string, rows: Array<RankRow>): string {
+function renderTable(nameHeader: string, rows: ReadonlyArray<RankRow>): string {
   const header = `<tr><th>#</th><th>${nameHeader}</th><th>Reach Semanal (%)</th><th>Aud Acumulada Véspera (%)</th><th>Share Aud. (%)</th></tr>`;
   let position = 0;
   const body = sortRows(rows)
@@ -126,13 +130,13 @@ export function parse(json: BaremeRadioRankPayload): RSSData {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(DATA_URL, {
-    headers: { "User-Agent": USERAGENT },
-  });
-  if (!response.ok) {
-    throw new Error(`Bareme Rádio RANK data request failed with HTTP ${response.status}`);
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.get(DATA_URL, { headers: { "user-agent": USERAGENT } });
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new MarktestBaremeRadioRankError({
+      message: `Bareme Rádio RANK data request failed with HTTP ${response.status}`,
+    });
   }
 
-  return parse(parseValibot(BaremeRadioRankPayloadSchema, await response.json()));
-}
+  return parse(yield* HttpClientResponse.schemaBodyJson(BaremeRadioRankPayloadSchema)(response));
+}).pipe(Effect.withSpan("marktestBaremeRadioRank.get"));

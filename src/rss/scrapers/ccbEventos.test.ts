@@ -130,21 +130,9 @@ const htmlWithIgnoredCards = `
   </div>
 `;
 
-function createResponse() {
-  return new Response(html, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
-
-function createIgnoredCardsResponse() {
-  return new Response(`${html}${htmlWithIgnoredCards}`, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
-
 describe("ccbEventos scraper", () => {
   it("parses event cards from the ajax HTML", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.ccb.pt/eventos/");
     expect(result.link).toBe("https://www.ccb.pt/eventos/");
@@ -155,7 +143,7 @@ describe("ccbEventos scraper", () => {
   });
 
   it("extracts normalized titles, text, images and dates", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.entries[0]).toEqual({
       datetime: new Date("2026-03-19T00:00:00.000Z"),
@@ -186,7 +174,7 @@ describe("ccbEventos scraper", () => {
   });
 
   it("ignores recurring activities, exhibitions and Programa Vincular", async () => {
-    const result = await parse(createIgnoredCardsResponse());
+    const result = await parse(`${html}${htmlWithIgnoredCards}`);
 
     expect(result.entries).toHaveLength(3);
     expect(result.entries.map((entry) => entry.title)).toEqual([

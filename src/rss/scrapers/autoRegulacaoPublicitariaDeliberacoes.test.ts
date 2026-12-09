@@ -38,11 +38,7 @@ const html = `
 
 describe("autoRegulacaoPublicitariaDeliberacoes scraper", () => {
   it("parses deliberacoes from HTML", async () => {
-    const result = await parse(
-      new Response(html, {
-        headers: { "Content-Type": "text/html" },
-      }),
-    );
+    const result = await parse(html);
 
     expect(result.id).toBe("https://auto-regulacaopublicitaria.pt/deliberacoes/");
     expect(result.link).toBe("https://auto-regulacaopublicitaria.pt/deliberacoes/");
@@ -53,11 +49,7 @@ describe("autoRegulacaoPublicitariaDeliberacoes scraper", () => {
   });
 
   it("extracts links, titles, metadata, and dates", async () => {
-    const result = await parse(
-      new Response(html, {
-        headers: { "Content-Type": "text/html" },
-      }),
-    );
+    const result = await parse(html);
 
     expect(result.entries[0]).toEqual({
       datetime: new Date(2026, 4, 12),

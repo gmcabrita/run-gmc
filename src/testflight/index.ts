@@ -1,4 +1,7 @@
-import { idempotentSendEmail } from "@email";
+import { DateTime, Effect, Schema } from "effect";
+import { HttpClient } from "effect/http";
+import { Mailer } from "@email";
+import { EmailIdempotencyKv } from "@platform/Kv";
 import { USERAGENT, decodeHtmlEntities } from "@rss/common";
 
 const NOTIFICATION_EMAIL = "goncalo.mendes.cabrita@gmail.com";
@@ -43,35 +46,45 @@ export function buildTestflightBetaEmail(url: string, title: string) {
   };
 }
 
-export async function checkTestflightBeta(env: Env, id: string) {
+export class TestflightError extends Schema.TaggedError<
+  TestflightError,
+  { readonly brand: unique symbol }
+>()("TestflightError", { message: Schema.String, status: Schema.Int, url: Schema.String }) {}
+
+export const checkTestflightBeta = Effect.fn("testflight.checkBeta")(function* (id: string) {
   const url = getTestflightJoinUrl(id);
   // Ask for English so the closed texts match.
-  const response = await fetch(url, {
+  const response = yield* HttpClient.get(url, {
     headers: { "accept-language": "en-US,en;q=0.9", "user-agent": USERAGENT },
   });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`TestFlight page ${url} returned ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new TestflightError({
+      message: `TestFlight page ${url} returned ${response.status}`,
+      status: response.status,
+      url,
+    });
   }
-  const { closed, title } = parseTestflightBetaPage(await response.text());
+  const { closed, title } = parseTestflightBetaPage(yield* response.text);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = DateTime.formatIsoDateUtc(yield* DateTime.now);
   const idempotencyKey = `testflight-${id}-${today}`;
 
   if (closed) {
     // Clear today's key so a beta that opens again later the same day emails again.
     // Read first so the every-5-minute check only spends a KV write after an email.
-    if ((await env.RUN_GMC_EMAIL_IDEMPOTENCY_KV.get(idempotencyKey)) !== null) {
-      await env.RUN_GMC_EMAIL_IDEMPOTENCY_KV.delete(idempotencyKey);
+    const kv = yield* EmailIdempotencyKv;
+    if ((yield* kv.get(idempotencyKey))._tag === "Some") {
+      yield* kv.delete(idempotencyKey);
     }
     return { closed, emailed: false, title, url };
   }
 
-  const emailed = await idempotentSendEmail(env, {
+  const mailer = yield* Mailer;
+  const emailed = yield* mailer.sendIdempotent({
     ...buildTestflightBetaEmail(url, title),
     expirationTtl: DAILY_IDEMPOTENCY_TTL_SECONDS,
     idempotencyKey,
     to: NOTIFICATION_EMAIL,
   });
   return { closed, emailed, title, url };
-}
+});

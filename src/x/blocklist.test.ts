@@ -1,5 +1,7 @@
 import { env } from "cloudflare:workers";
+import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../testing";
 import {
   buildModerationRequestBody,
   getBlocklistCacheTtlSeconds,
@@ -9,6 +11,7 @@ import {
   parseTargetList,
   parseUserId,
   runXBlocklist,
+  XBlocklistError,
   selectPendingTargets,
 } from "./blocklist";
 import type { BlocklistSource, BlocklistTarget, XBlocklistAccount } from "./blocklist";
@@ -20,7 +23,7 @@ function screenName(name: string): BlocklistTarget {
 }
 
 function staticSource(targets: Array<BlocklistTarget>, name = "static"): BlocklistSource {
-  return { fetchTargets: async () => ({ invalid: [], targets }), name };
+  return { fetchTargets: Effect.succeed({ invalid: [], targets }), name };
 }
 
 const account: XBlocklistAccount = {
@@ -109,7 +112,7 @@ describe("runXBlocklist", () => {
       .mockImplementation(async () => new Response("{}", { status: 200 }));
     const sources = [staticSource([screenName("a"), screenName("b")])];
 
-    const first = await runXBlocklist(env, sources, [account], { delayMs: 0 });
+    const first = await runTest(runXBlocklist(sources, [account], { delayMs: 0 }));
     expect(first).toEqual({
       accounts: { test: { deferred: 0, done: ["screenName:a", "screenName:b"], notFound: [] } },
       invalid: [],
@@ -127,7 +130,7 @@ describe("runXBlocklist", () => {
       "x-csrf-token": "csrf",
     });
 
-    const second = await runXBlocklist(env, sources, [account], { delayMs: 0 });
+    const second = await runTest(runXBlocklist(sources, [account], { delayMs: 0 }));
     expect(second).toEqual({
       accounts: { test: { deferred: 0, done: [], notFound: [] } },
       invalid: [],
@@ -140,9 +143,11 @@ describe("runXBlocklist", () => {
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response("{}", { status: 404 }));
 
-    const result = await runXBlocklist(env, [staticSource([screenName("gone")])], [account], {
-      delayMs: 0,
-    });
+    const result = await runTest(
+      runXBlocklist([staticSource([screenName("gone")])], [account], {
+        delayMs: 0,
+      }),
+    );
     expect(result).toEqual({
       accounts: { test: { deferred: 0, done: [], notFound: ["screenName:gone"] } },
       invalid: [],
@@ -157,7 +162,7 @@ describe("runXBlocklist", () => {
     const targets = ["a", "b", "c", "d", "e"].map(screenName);
 
     await expect(
-      runXBlocklist(env, [staticSource(targets)], [account], { delayMs: 0 }),
+      runTest(runXBlocklist([staticSource(targets)], [account], { delayMs: 0 })),
     ).rejects.toThrow("1 X blocklist error(s)");
   });
 
@@ -166,7 +171,7 @@ describe("runXBlocklist", () => {
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response("{}"));
 
-    await runXBlocklist(env, [staticSource([screenName("a")])], [account], { delayMs: 0 });
+    await runTest(runXBlocklist([staticSource([screenName("a")])], [account], { delayMs: 0 }));
     expect(fetchSpy.mock.calls[0][1]?.headers).toMatchObject({
       "user-agent": expect.stringContaining("Mozilla/5.0"),
     });
@@ -178,9 +183,11 @@ describe("runXBlocklist", () => {
       .mockImplementation(async () => new Response("", { status: 429 }));
 
     await expect(
-      runXBlocklist(env, [staticSource([screenName("a"), screenName("b")])], [account], {
-        delayMs: 0,
-      }),
+      runTest(
+        runXBlocklist([staticSource([screenName("a"), screenName("b")])], [account], {
+          delayMs: 0,
+        }),
+      ),
     ).rejects.toThrow("1 X blocklist error(s)");
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const { keys } = await env.RUN_GMC_X_CACHE_KV.list({ prefix: "x.blocklist:" });
@@ -190,14 +197,12 @@ describe("runXBlocklist", () => {
   it("continues with other sources when one source fails", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
     const failing: BlocklistSource = {
-      fetchTargets: async () => {
-        throw new Error("down");
-      },
+      fetchTargets: Effect.fail(new XBlocklistError({ message: "down" })),
       name: "failing",
     };
 
     await expect(
-      runXBlocklist(env, [failing, staticSource([screenName("a")])], [account], { delayMs: 0 }),
+      runTest(runXBlocklist([failing, staticSource([screenName("a")])], [account], { delayMs: 0 })),
     ).rejects.toThrow("1 X blocklist error(s)");
     const { keys } = await env.RUN_GMC_X_CACHE_KV.list({ prefix: "x.blocklist:" });
     expect(keys.map(({ name }) => name)).toEqual(["x.blocklist:test:screenName:a"]);

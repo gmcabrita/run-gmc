@@ -1,7 +1,7 @@
+import { Effect, Schema } from "effect";
+import { HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 import { consume, decodeHtmlEntities } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { literal, looseObject, parse as parseSchema, string } from "valibot";
 
 const SITE_ORIGIN = "https://colossus.com";
 const BASE_URL = `${SITE_ORIGIN}/mag/`;
@@ -9,11 +9,11 @@ const AJAX_URL = `${SITE_ORIGIN}/wp/wp-admin/admin-ajax.php`;
 const COLOSSUS_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36";
 
-const ColossusAjaxResponseSchema = looseObject({
-  data: looseObject({
-    html: string(),
+const ColossusAjaxResponseSchema = Schema.Struct({
+  data: Schema.Struct({
+    html: Schema.String,
   }),
-  success: literal(true),
+  success: Schema.Literal(true),
 });
 
 interface ColossusDraftEntry {
@@ -154,25 +154,26 @@ function createRequestBody(): FormData {
   return body;
 }
 
-export async function scrape(fetchFn: typeof fetch = fetch): Promise<RSSData> {
-  const response = await fetchFn(AJAX_URL, {
-    body: createRequestBody(),
+export class ColossusArticlesError extends Schema.TaggedError<
+  ColossusArticlesError,
+  { readonly brand: unique symbol }
+>()("ColossusArticlesError", { message: Schema.String }) {}
+
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.post(AJAX_URL, {
+    body: HttpBody.formData(createRequestBody()),
     headers: {
       accept: "*/*",
       "user-agent": COLOSSUS_USER_AGENT,
     },
-    method: "POST",
   });
 
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Colossus articles request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new ColossusArticlesError({
+      message: `Colossus articles request failed: ${response.status}`,
+    });
   }
 
-  const payload = parseSchema(ColossusAjaxResponseSchema, await response.json());
-  return parse(payload.data.html);
-}
-
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  return scrape();
-}
+  const payload = yield* HttpClientResponse.schemaBodyJson(ColossusAjaxResponseSchema)(response);
+  return yield* Effect.promise(() => parse(payload.data.html));
+}).pipe(Effect.withSpan("colossusArticles.get"));

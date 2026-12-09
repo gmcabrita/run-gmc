@@ -1,8 +1,13 @@
+import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Hono } from "hono";
-import { addScrapedRssEndpoints } from "../scrapers";
-import { parse, scrape } from "./reutersMediaTelecom";
+import { makeTestLayer, runTest } from "../../testing";
+import { ReutersMediaTelecomError, get, parse } from "./reutersMediaTelecom";
 import json from "./__fixtures__/reuters-media-telecom.json";
+
+const relayLayer = makeTestLayer({
+  HTTP_RELAY_TOKEN: "relay-token",
+  HTTP_RELAY_URL: "https://relay.example.com",
+});
 
 function sentHeaders(call: Parameters<typeof fetch> | undefined): Headers {
   return new Headers(call?.[1]?.headers);
@@ -78,18 +83,24 @@ describe("reutersMediaTelecom parser", () => {
   });
 });
 
-describe("reutersMediaTelecom scrape", () => {
-  it("requests the API with the WhatsApp client headers and the plain relay client", async () => {
-    const fetcher = vi.fn<typeof fetch>(async () => Response.json(json));
+describe("reutersMediaTelecom get", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
-    const result = await scrape(fetcher);
+  it("sends the request through the relay with the WhatsApp client headers", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(json));
+
+    const result = await runTest(get, relayLayer);
 
     expect(result.entries).toHaveLength(2);
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(new Request(fetcher.mock.calls[0][0]).url).toMatch(
-      /^https:\/\/www\.reuters\.com\/pf\/api\/v3\/content\/fetch\/articles-by-section-alias-or-id-v1\?/,
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const call = fetchSpy.mock.calls[0];
+    expect(new Request(call[0]).url).toMatch(
+      /^https:\/\/relay\.example\.com\/https:\/\/www\.reuters\.com\/pf\/api\/v3\/content\/fetch\/articles-by-section-alias-or-id-v1\?/,
     );
-    const headers = sentHeaders(fetcher.mock.calls[0]);
+    const headers = sentHeaders(call);
+    expect(headers.get("authorization")).toBe("Bearer relay-token");
     expect(headers.get("user-agent")).toBe("WhatsApp/2.23.20.0");
     expect(headers.get("accept")).toBe("*/*");
     expect(headers.get("accept-language")).toBe("en-US,en;q=0.9");
@@ -98,40 +109,13 @@ describe("reutersMediaTelecom scrape", () => {
   });
 
   it("fails with the status when DataDome blocks the request", async () => {
-    const fetcher = vi.fn<typeof fetch>(async () =>
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
       Response.json({ url: "https://geo.captcha-delivery.com/captcha/" }, { status: 401 }),
     );
 
-    await expect(scrape(fetcher)).rejects.toThrow("Reuters request failed: 401");
-  });
-});
+    const error = await runTest(Effect.flip(get), relayLayer);
 
-describe("reutersMediaTelecom endpoint", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it("sends the request through the relay with the WhatsApp client headers", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(json));
-    const app = new Hono<{ Bindings: Env }>();
-    addScrapedRssEndpoints(app);
-
-    const response = await app.request("/rss.reutersMediaTelecom", undefined, {
-      HTTP_RELAY_TOKEN: "relay-token",
-      HTTP_RELAY_URL: "https://relay.example.com",
-    });
-
-    expect(response.status).toBe(200);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const call = fetchSpy.mock.calls[0];
-    expect(new Request(call[0]).url).toMatch(
-      /^https:\/\/relay\.example\.com\/https:\/\/www\.reuters\.com\/pf\/api\//,
-    );
-    const headers = sentHeaders(call);
-    expect(headers.get("authorization")).toBe("Bearer relay-token");
-    expect(headers.get("user-agent")).toBe("WhatsApp/2.23.20.0");
-    expect(headers.get("accept")).toBe("*/*");
-    expect(headers.get("accept-language")).toBe("en-US,en;q=0.9");
-    expect(headers.get("x-relay-client")).toBe("plain");
+    expect(error).toBeInstanceOf(ReutersMediaTelecomError);
+    expect(error.message).toBe("Reuters request failed: 401");
   });
 });

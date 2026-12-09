@@ -1,15 +1,21 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { object, parse, string } from "valibot";
+import { Cause, Console, Effect, Exit, Schema } from "effect";
+import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 
-const CoverflexAuthResponseSchema = object({
-  refresh_token: string(),
-  token: string(),
+const CoverflexAuthResponseSchema = Schema.Struct({
+  refresh_token: Schema.String,
+  token: Schema.String,
 });
-const TrustedUserAgentResponseSchema = object({
-  user_agent_token: string(),
+const TrustedUserAgentResponseSchema = Schema.Struct({
+  user_agent_token: Schema.String,
 });
+
+class CoverflexUatError extends Schema.TaggedError<
+  CoverflexUatError,
+  { readonly brand: unique symbol }
+>()("CoverflexUatError", { message: Schema.String }) {}
 
 const API_BASE = "https://menhir-api.coverflex.com/api";
 
@@ -50,94 +56,92 @@ const COMMON_HEADERS = {
   "sec-fetch-site": "same-site",
 };
 
-function prompt(question: string): Promise<string> {
-  const rl = createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
-
-  return new Promise((resolve) => {
+const prompt = (question: string) =>
+  Effect.callback<string>((resume) => {
+    const rl = createInterface({
+      input: process.stdin,
+      output: process.stdout,
+    });
     rl.question(question, (answer) => {
       rl.close();
-      resolve(answer);
+      resume(Effect.succeed(answer));
     });
   });
-}
 
-async function authenticate(
+const okOrFail = Effect.fnUntraced(function* (
+  label: string,
+  response: HttpClientResponse.HttpClientResponse,
+) {
+  if (response.status < 200 || response.status >= 300) {
+    const text = yield* response.text;
+    return yield* new CoverflexUatError({
+      message: `${label} failed: ${response.status} - ${text}`,
+    });
+  }
+  return response;
+});
+
+const authenticate = Effect.fn("authenticate")(function* (
   email: string,
   password: string,
   otp?: string,
-): Promise<{ refresh_token: string; token: string }> {
+) {
   const payload = otp ? { email, otp, password } : { email, password };
 
-  const response = await fetch(`${API_BASE}/employee/sessions`, {
-    body: JSON.stringify(payload),
+  const response = yield* HttpClient.post(`${API_BASE}/employee/sessions`, {
+    body: HttpBody.text(JSON.stringify(payload), "application/json"),
     headers: COMMON_HEADERS,
-    method: "POST",
   });
+  yield* okOrFail("Authentication", response);
 
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`Authentication failed: ${response.status} - ${text}`);
-  }
+  return yield* HttpClientResponse.schemaBodyJson(CoverflexAuthResponseSchema)(response);
+});
 
-  return parse(CoverflexAuthResponseSchema, await response.json());
-}
-
-async function trustUserAgent(token: string): Promise<string> {
-  const response = await fetch(`${API_BASE}/employee/sessions/trust-user-agent`, {
+const trustUserAgent = Effect.fn("trustUserAgent")(function* (token: string) {
+  const response = yield* HttpClient.post(`${API_BASE}/employee/sessions/trust-user-agent`, {
     headers: {
       ...COMMON_HEADERS,
       authorization: `Bearer ${token}`,
       "content-type": "application/x-www-form-urlencoded",
     },
-    method: "POST",
   });
+  yield* okOrFail("Trust user agent", response);
 
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`Trust user agent failed: ${response.status} - ${text}`);
-  }
-
-  const json = parse(TrustedUserAgentResponseSchema, await response.json());
+  const json = yield* HttpClientResponse.schemaBodyJson(TrustedUserAgentResponseSchema)(response);
   return json.user_agent_token;
-}
+});
 
-async function main() {
+const main = Effect.gen(function* () {
   const devVars = loadDevVars();
-  const email = devVars.COVERFLEX_EMAIL || (await prompt("Email: "));
-  const password = devVars.COVERFLEX_PASSWORD || (await prompt("Password: "));
+  const email = devVars.COVERFLEX_EMAIL || (yield* prompt("Email: "));
+  const password = devVars.COVERFLEX_PASSWORD || (yield* prompt("Password: "));
 
   // First auth request (triggers OTP)
-  console.log("\nAuthenticating...");
-  try {
-    await authenticate(email, password);
-  } catch {
-    // Expected to fail or return partial response, OTP will be sent
-  }
+  yield* Console.log("\nAuthenticating...");
+  // Expected to fail or return partial response, OTP will be sent
+  yield* Effect.ignore(authenticate(email, password));
 
-  const otp = await prompt("OTP Code: ");
+  const otp = yield* prompt("OTP Code: ");
 
   // Second auth request with OTP
-  console.log("\nAuthenticating with OTP...");
-  const authResult = await authenticate(email, password, otp);
-  console.log("Token:", authResult.token);
-  console.log("Refresh Token:", authResult.refresh_token);
+  yield* Console.log("\nAuthenticating with OTP...");
+  const authResult = yield* authenticate(email, password, otp);
+  yield* Console.log("Token:", authResult.token);
+  yield* Console.log("Refresh Token:", authResult.refresh_token);
 
   // Get user agent token
-  console.log("\nGetting user agent token...");
-  const userAgentToken = await trustUserAgent(authResult.token);
-  console.log("\nUser Agent Token:", userAgentToken);
+  yield* Console.log("\nGetting user agent token...");
+  const userAgentToken = yield* trustUserAgent(authResult.token);
+  yield* Console.log("\nUser Agent Token:", userAgentToken);
 
-  console.log(
+  yield* Console.log(
     "\nMake sure to update:\n$EDITOR .dev.vars\npnpm cf workers secrets update COVERFLEX_USER_AGENT_TOKEN --worker run-gmc --text <token>",
   );
-}
+});
 
-try {
-  await main();
-} catch (error) {
+const exit = await Effect.runPromiseExit(main.pipe(Effect.provide(FetchHttpClient.layer)));
+if (Exit.isFailure(exit)) {
+  const error = Cause.squash(exit.cause);
   console.error("Error:", error instanceof Error ? error.message : String(error));
   process.exit(1);
 }

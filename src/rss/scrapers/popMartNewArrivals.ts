@@ -1,17 +1,7 @@
+import { Effect, Option, Schema } from "effect";
+import { HttpBody, HttpClient } from "effect/http";
 import { isValidRSSEntry, USERAGENT } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import {
-  array,
-  fallback,
-  looseObject,
-  nullish,
-  number,
-  record,
-  safeParse,
-  string,
-  unknown,
-} from "valibot";
-import type { InferOutput } from "valibot";
 
 const SITE_ORIGIN = "https://www.popmart.com";
 const IMAGE_HOST = "prod-server-r2.popmart.com";
@@ -21,33 +11,50 @@ const API_URL = "https://prod-uk-online-api.popmart.com/rpc/ec/spu/findNewProduc
 const AREA = "PT";
 const LOCALE = "en-us";
 
-const OptionalTextSchema = fallback(nullish(string()), undefined);
-const OptionalNumberSchema = fallback(nullish(number()), undefined);
-const TranslationsSchema = fallback(nullish(record(string(), nullish(string()))), undefined);
-const BannerImageSchema = looseObject({
+// A missing or malformed optional field decodes to undefined instead of
+// rejecting the whole product.
+const optionalOrUndefined = <S extends Schema.Top>(schema: S) =>
+  Schema.optional(
+    Schema.NullishOr(schema).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined))),
+  );
+
+const OptionalTextSchema = optionalOrUndefined(Schema.String);
+const OptionalNumberSchema = optionalOrUndefined(Schema.Finite);
+const TranslationsSchema = optionalOrUndefined(
+  Schema.Record(Schema.String, Schema.NullishOr(Schema.String)),
+);
+const BannerImageSchema = Schema.Struct({
   link_trans: TranslationsSchema,
   type: OptionalTextSchema,
 });
-const PopMartSpuSchema = looseObject({
-  bannerImages: fallback(nullish(array(BannerImageSchema)), undefined),
+const PopMartSpuSchema = Schema.Struct({
+  bannerImages: optionalOrUndefined(Schema.Array(BannerImageSchema)),
   businessType: OptionalTextSchema,
   currency: OptionalTextSchema,
-  id: string(),
+  id: Schema.String,
   name_trans: TranslationsSchema,
   npcImages_trans: TranslationsSchema,
   price: OptionalNumberSchema,
   saleStartAt: OptionalTextSchema,
   slugTitle: OptionalTextSchema,
   subTitle_trans: TranslationsSchema,
-  tags: fallback(nullish(array(string())), undefined),
+  tags: optionalOrUndefined(Schema.Array(Schema.String)),
   type: OptionalTextSchema,
 });
-const PopMartPayloadSchema = looseObject({
-  json: looseObject({ items: array(unknown()) }),
+const PopMartPayloadSchema = Schema.Struct({
+  json: Schema.Struct({ items: Schema.Array(Schema.Unknown) }),
 });
 
-type PopMartSpu = InferOutput<typeof PopMartSpuSchema>;
-type Translations = InferOutput<typeof TranslationsSchema>;
+const decodeSpu = Schema.decodeUnknownOption(PopMartSpuSchema);
+const decodePayload = Schema.decodeUnknownOption(PopMartPayloadSchema);
+
+type PopMartSpu = typeof PopMartSpuSchema.Type;
+type Translations = PopMartSpu["name_trans"];
+
+export class PopMartNewArrivalsError extends Schema.TaggedError<
+  PopMartNewArrivalsError,
+  { readonly brand: unique symbol }
+>()("PopMartNewArrivalsError", { message: Schema.String }) {}
 
 function translate(translations: Translations): string | undefined {
   const value = translations?.[LOCALE] ?? Object.values(translations ?? {}).find(Boolean);
@@ -131,12 +138,16 @@ function parseSpu(spu: PopMartSpu): RSSEntry | undefined {
 }
 
 export function parse(payload: unknown): RSSData {
-  const payloadResult = safeParse(PopMartPayloadSchema, payload);
-  const items = payloadResult.success ? payloadResult.output.json.items : [];
+  const items = Option.match(decodePayload(payload), {
+    onNone: () => [],
+    onSome: ({ json }) => json.items,
+  });
   const entries = items
     .flatMap((item) => {
-      const spuResult = safeParse(PopMartSpuSchema, item);
-      const entry = spuResult.success ? parseSpu(spuResult.output) : undefined;
+      const entry = Option.match(decodeSpu(item), {
+        onNone: () => undefined,
+        onSome: parseSpu,
+      });
       return entry ? [entry] : [];
     })
     .filter(isValidRSSEntry);
@@ -151,9 +162,12 @@ export function parse(payload: unknown): RSSData {
   };
 }
 
-export async function get(): Promise<RSSData> {
-  const response = await fetch(API_URL, {
-    body: JSON.stringify({ json: { businessTypes: ["shop", "draw"] } }),
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.post(API_URL, {
+    body: HttpBody.text(
+      JSON.stringify({ json: { businessTypes: ["shop", "draw"] } }),
+      "application/json",
+    ),
     headers: {
       accept: "application/json",
       "content-type": "application/json",
@@ -164,12 +178,13 @@ export async function get(): Promise<RSSData> {
       "x-area": AREA,
       "x-device-type": "web-pc",
     },
-    method: "POST",
   });
 
-  if (!response.ok) {
-    throw new Error(`POP MART new arrivals request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new PopMartNewArrivalsError({
+      message: `POP MART new arrivals request failed: ${response.status}`,
+    });
   }
 
-  return parse(await response.json());
-}
+  return parse(yield* response.json);
+}).pipe(Effect.withSpan("popMartNewArrivals.get"));

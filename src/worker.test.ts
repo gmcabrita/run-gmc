@@ -1,0 +1,87 @@
+import { env } from "cloudflare:workers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import html from "./rss/scrapers/__fixtures__/nimas.html";
+import { makeWorker } from "./worker";
+
+const ORIGIN = "https://run.gmcabrita.com";
+const credentials = {
+  PRIVATE_BASIC_AUTH_PASSWORD: "password",
+  PRIVATE_BASIC_AUTH_USERNAME: "test",
+};
+const authorization = `Basic ${btoa("test:password")}`;
+
+const worker = () => makeWorker({ ...env, ...credentials });
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("worker HTTP API", () => {
+  it("asks for basic auth on private routes", async () => {
+    const response = await worker().fetch(new Request(`${ORIGIN}/`));
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get("WWW-Authenticate")).toBe('Basic realm="Secure Area"');
+  });
+
+  it("rejects an empty login when the credentials are not configured", async () => {
+    const response = await makeWorker({
+      ...env,
+      PRIVATE_BASIC_AUTH_PASSWORD: "",
+      PRIVATE_BASIC_AUTH_USERNAME: "",
+    }).fetch(new Request(`${ORIGIN}/`, { headers: { Authorization: `Basic ${btoa(":")}` } }));
+
+    expect(response.status).toBe(401);
+  });
+
+  it("rejects wrong credentials", async () => {
+    const response = await worker().fetch(
+      new Request(`${ORIGIN}/`, { headers: { Authorization: `Basic ${btoa("test:nope")}` } }),
+    );
+
+    expect(response.status).toBe(401);
+  });
+
+  it("lists every route on the index, one per feed", async () => {
+    const response = await worker().fetch(
+      new Request(`${ORIGIN}/`, { headers: { Authorization: authorization } }),
+    );
+    const body = await response.text();
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toContain("text/html");
+    expect(body).toContain('<a href="/rss.nimas" target="_blank">/rss.nimas</a>');
+    expect(body).toContain('<a href="/letterboxd.gmcabrita.zip" target="_blank">');
+    expect(body).toContain('POST <a href="/ics2gcal"');
+    expect(body).not.toContain("/rss.:name");
+  });
+
+  it("serves a scraped feed as RSS with caching headers and a self link", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(html));
+
+    const response = await worker().fetch(new Request(`${ORIGIN}/rss.nimas`));
+    const body = await response.text();
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("application/rss+xml; charset=utf-8");
+    expect(response.headers.get("Cache-Control")).toBe("public, max-age=600");
+    expect(body).toContain(
+      `<atom:link href="${ORIGIN}/rss.nimas" rel="self" type="application/rss+xml"/>`,
+    );
+    expect(body).toContain("Laguna, Sharunas Bartas");
+  });
+
+  it("answers 500 when a scraper fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("network down"));
+
+    const response = await worker().fetch(new Request(`${ORIGIN}/rss.nimas`));
+
+    expect(response.status).toBe(500);
+  });
+
+  it("answers 404 for unknown routes", async () => {
+    const response = await worker().fetch(new Request(`${ORIGIN}/does-not-exist`));
+
+    expect(response.status).toBe(404);
+  });
+});

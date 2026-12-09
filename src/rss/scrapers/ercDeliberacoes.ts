@@ -1,5 +1,6 @@
+import { Clock, Effect } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, isValidRSSEntry, consume } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const BASE_URL = "https://www.erc.pt/pt/deliberacoes/deliberacoes-erc/";
@@ -42,7 +43,7 @@ function parsePublicationDate(text: string): Date | undefined {
     : undefined;
 }
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const entries: Array<RSSEntry> = [];
   const optionTexts: Array<string> = [];
   const rewriter = new HTMLRewriter()
@@ -93,7 +94,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  await consume(rewriter.transform(response).body);
+  await consume(rewriter.transform(new Response(html)).body);
   return {
     description: "Deliberações ERC",
     entries: entries
@@ -125,13 +126,10 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(buildRequestUrl(), {
-    headers: {
-      "Content-Type": "text/html",
-      "user-agent": USERAGENT,
-    },
+export const get = Effect.gen(function* () {
+  const now = yield* Clock.currentTimeMillis;
+  const html = yield* getText(buildRequestUrl(new Date(now)), {
+    headers: { "content-type": "text/html", "user-agent": USERAGENT },
   });
-
-  return parse(response);
-}
+  return yield* Effect.promise(() => parse(html));
+});

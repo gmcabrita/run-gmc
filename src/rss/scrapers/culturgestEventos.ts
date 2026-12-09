@@ -1,5 +1,6 @@
+import { Effect, Option, Schema } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const SITE_ORIGIN = "https://www.culturgest.pt";
@@ -32,8 +33,6 @@ const PT_MONTH_INDEX = new Map([
   ["dez", 11],
   ["dezembro", 11],
 ]);
-
-type FetchFn = typeof fetch;
 
 type DraftEvent = {
   dateLabel: string;
@@ -168,7 +167,7 @@ function buildEntry(event: DraftEvent): RSSEntry {
   };
 }
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const events: Array<DraftEvent> = [];
   let currentType = "";
   let currentTag = "";
@@ -310,7 +309,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  const transformed = rewriter.transform(response);
+  const transformed = rewriter.transform(new Response(html));
   if (transformed.body === null) {
     throw new Error("Missing response body");
   }
@@ -327,21 +326,29 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function scrape(fetchFn: FetchFn): Promise<RSSData> {
-  const response = await fetchFn(AJAX_URL, {
+export class CulturgestEventosError extends Schema.TaggedError<
+  CulturgestEventosError,
+  { readonly brand: unique symbol }
+>()("CulturgestEventosError", { message: Schema.String }) {}
+
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.get(AJAX_URL, {
     headers: {
       "user-agent": USERAGENT,
-      "X-Requested-With": "XMLHttpRequest",
+      "x-requested-with": "XMLHttpRequest",
     },
   });
 
-  if (!response.ok) {
-    throw new Error(`${response.status}: ${response.statusText} - ${AJAX_URL}`);
+  if (response.status < 200 || response.status >= 300) {
+    const statusText = Option.match(HttpClientResponse.toWeb(response), {
+      onNone: () => "",
+      onSome: (web) => web.statusText,
+    });
+    return yield* new CulturgestEventosError({
+      message: `${response.status}: ${statusText} - ${AJAX_URL}`,
+    });
   }
 
-  return parse(response);
-}
-
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  return scrape(fetch);
-}
+  const html = yield* response.text;
+  return yield* Effect.promise(() => parse(html));
+}).pipe(Effect.withSpan("culturgestEventos.get"));

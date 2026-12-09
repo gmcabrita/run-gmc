@@ -1,5 +1,13 @@
-import { parse } from "valibot";
-import { parseScreenName, parseTargetList, parseUserId, X_BROWSER_USER_AGENT } from "./blocklist";
+import { Effect } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import { WorkerEnv } from "@platform/WorkerEnv";
+import {
+  parseScreenName,
+  parseTargetList,
+  parseUserId,
+  X_BROWSER_USER_AGENT,
+  XBlocklistError,
+} from "./blocklist";
 import type { BlocklistSource, BlocklistTarget, BlocklistTargetList } from "./blocklist";
 import { buildXApiHeaders, getDefaultCredentials } from "./credentials";
 import { NobotsSuspectsResponseSchema, XListMembersResponseSchema } from "./schemas";
@@ -8,6 +16,9 @@ import type { NobotsSuspectsResponse, XListMembersResponse } from "./schemas";
 // To add a source, write a `BlocklistSource` and add it to `X_BLOCKLIST_SOURCES`.
 // Use `parseScreenName` for handles and `parseUserId` for numeric user IDs.
 
+const isOk = (response: HttpClientResponse.HttpClientResponse) =>
+  response.status >= 200 && response.status < 300;
+
 // Reads a plain-text list with one target per line.
 export function createTextListSource(
   name: string,
@@ -15,13 +26,13 @@ export function createTextListSource(
   parseLine: (line: string) => BlocklistTarget | undefined,
 ): BlocklistSource {
   return {
-    async fetchTargets() {
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(`${url} returned HTTP ${response.status}`);
+    fetchTargets: Effect.gen(function* () {
+      const response = yield* HttpClient.get(url);
+      if (!isOk(response)) {
+        return yield* new XBlocklistError({ message: `${url} returned HTTP ${response.status}` });
       }
-      return parseTargetList(await response.text(), parseLine);
-    },
+      return parseTargetList(yield* response.text, parseLine);
+    }).pipe(Effect.withSpan("x.blocklist.textListSource", { attributes: { name } })),
     name,
   };
 }
@@ -61,13 +72,17 @@ export function parseNobotsSuspects(suspects: NobotsSuspectsResponse): Blocklist
 }
 
 export const nobotsSource: BlocklistSource = {
-  async fetchTargets() {
-    const response = await fetch(NOBOTS_SUSPECTS_URL);
-    if (!response.ok) {
-      throw new Error(`${NOBOTS_SUSPECTS_URL} returned HTTP ${response.status}`);
+  fetchTargets: Effect.gen(function* () {
+    const response = yield* HttpClient.get(NOBOTS_SUSPECTS_URL);
+    if (!isOk(response)) {
+      return yield* new XBlocklistError({
+        message: `${NOBOTS_SUSPECTS_URL} returned HTTP ${response.status}`,
+      });
     }
-    return parseNobotsSuspects(parse(NobotsSuspectsResponseSchema, await response.json()));
-  },
+    return parseNobotsSuspects(
+      yield* HttpClientResponse.schemaBodyJson(NobotsSuspectsResponseSchema)(response),
+    );
+  }).pipe(Effect.withSpan("x.blocklist.nobotsSource")),
   name: "nobots",
 };
 
@@ -172,20 +187,26 @@ export const UNAVAILABLE_LIST_MESSAGE = "list not found or not visible";
 // The account must be able to see the list.
 export function createXListMembersSource(listId: string): BlocklistSource {
   return {
-    async fetchTargets(env): Promise<BlocklistTargetList> {
-      const credentials = getDefaultCredentials(env);
+    fetchTargets: Effect.gen(function* (): Effect.fn.Return<
+      BlocklistTargetList,
+      Error,
+      HttpClient.HttpClient | WorkerEnv
+    > {
+      const credentials = getDefaultCredentials(yield* WorkerEnv);
       const targets: Array<BlocklistTarget> = [];
       let cursor: string | undefined;
       for (let page = 0; page < X_LIST_MEMBERS_MAX_PAGES; page++) {
         const url = buildListMembersUrl(listId, cursor);
-        const response = await fetch(url, {
+        const response = yield* HttpClient.get(url, {
           headers: buildXApiHeaders(credentials, { "user-agent": X_BROWSER_USER_AGENT }),
         });
-        if (!response.ok) {
-          throw new Error(`X list ${listId} members returned HTTP ${response.status}`);
+        if (!isOk(response)) {
+          return yield* new XBlocklistError({
+            message: `X list ${listId} members returned HTTP ${response.status}`,
+          });
         }
         const membersPage = parseListMembersPage(
-          parse(XListMembersResponseSchema, await response.json()),
+          yield* HttpClientResponse.schemaBodyJson(XListMembersResponseSchema)(response),
         );
         if (!membersPage && page === 0) {
           // A deleted or private list is not a fault in this code. Report it in
@@ -193,7 +214,9 @@ export function createXListMembersSource(listId: string): BlocklistSource {
           return { invalid: [UNAVAILABLE_LIST_MESSAGE], targets: [] };
         }
         if (!membersPage) {
-          throw new Error(`X list ${listId} has no members timeline on page ${page + 1}`);
+          return yield* new XBlocklistError({
+            message: `X list ${listId} has no members timeline on page ${page + 1}`,
+          });
         }
         const { nextCursor, userIds } = membersPage;
         targets.push(...userIds.map((userId): BlocklistTarget => ({ kind: "userId", userId })));
@@ -202,10 +225,10 @@ export function createXListMembersSource(listId: string): BlocklistSource {
         }
         cursor = nextCursor;
       }
-      throw new Error(
-        `X list ${listId} has more than ${X_LIST_MEMBERS_MAX_PAGES} pages of members`,
-      );
-    },
+      return yield* new XBlocklistError({
+        message: `X list ${listId} has more than ${X_LIST_MEMBERS_MAX_PAGES} pages of members`,
+      });
+    }).pipe(Effect.withSpan("x.blocklist.listMembersSource", { attributes: { listId } })),
     name: `xList:${listId}`,
   };
 }

@@ -1,31 +1,39 @@
+import { Effect, Option, Schema } from "effect";
+import { Headers, HttpClient, HttpClientResponse } from "effect/http";
 import { USERAGENT, decodeHtmlEntities, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { fallback, looseObject, nullish, number, safeParse, string } from "valibot";
-import type { InferOutput } from "valibot";
 
 const BASE_URL = "https://www.viralagenda.com/pt/setubal/almada";
 const PAGE_SIZE = 30;
 const MAX_PAGES = 30;
 
-type FetchFn = typeof fetch;
-
-const OptionalTextSchema = fallback(nullish(string()), undefined);
-const CalendarDataSchema = looseObject({
+// A missing or malformed optional field decodes to undefined instead of
+// rejecting the whole event.
+const OptionalTextSchema = Schema.optional(
+  Schema.NullishOr(Schema.String).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined))),
+);
+const CalendarDataSchema = Schema.Struct({
   endDate: OptionalTextSchema,
   endTime: OptionalTextSchema,
   location: OptionalTextSchema,
-  name: string(),
+  name: Schema.String,
   startDate: OptionalTextSchema,
   startTime: OptionalTextSchema,
 });
-const ViralAgendaAjaxPayloadSchema = looseObject({
-  html: string(),
-  pageTotal: number(),
+const ViralAgendaAjaxPayloadSchema = Schema.Struct({
+  html: Schema.String,
+  pageTotal: Schema.Finite,
 });
 
-type CalendarData = InferOutput<typeof CalendarDataSchema>;
-type ViralAgendaAjaxPayload = InferOutput<typeof ViralAgendaAjaxPayloadSchema>;
+const decodeCalendarData = Schema.decodeUnknownOption(Schema.fromJsonString(CalendarDataSchema));
+const decodeAjaxPayload = Schema.decodeUnknownOption(ViralAgendaAjaxPayloadSchema);
+
+type CalendarData = typeof CalendarDataSchema.Type;
+
+export class ViralAgendaAlmadaError extends Schema.TaggedError<
+  ViralAgendaAlmadaError,
+  { readonly brand: unique symbol }
+>()("ViralAgendaAlmadaError", { message: Schema.String }) {}
 
 type ParsedPage = {
   entries: Array<RSSEntry>;
@@ -42,16 +50,12 @@ function readHtmlAttribute(html: string, name: string): string | undefined {
 }
 
 function parseCalendarData(value: string): CalendarData | undefined {
-  try {
-    const result = safeParse(CalendarDataSchema, JSON.parse(value));
-    if (!result.success || result.output.name.trim().length === 0) {
-      return undefined;
-    }
-
-    return { ...result.output, name: result.output.name.trim() };
-  } catch {
+  const result = decodeCalendarData(value);
+  if (Option.isNone(result) || result.value.name.trim().length === 0) {
     return undefined;
   }
+
+  return { ...result.value, name: result.value.name.trim() };
 }
 
 function parseDatetime(value: string | undefined): Date | undefined {
@@ -148,25 +152,29 @@ function getAjaxUrl(offset: number, past: boolean, ongoing: boolean): string {
   return `${BASE_URL}?ajax=1&pa%67e=${offset}&past=${past ? 1 : 0}&ongoing=${ongoing ? 1 : 0}&perpage=${PAGE_SIZE}`;
 }
 
-async function fetchResponse(fetchFn: FetchFn, url: string, ajax: boolean): Promise<Response> {
-  const headers = new Headers({
-    "user-agent": USERAGENT,
-  });
-  if (ajax) {
-    headers.set("X-Requested-With", "XMLHttpRequest");
-  }
+const fetchHtml = Effect.fn("viralAgendaAlmada.fetchHtml")(function* (url: string, ajax: boolean) {
+  const baseHeaders = Headers.fromInput({ "user-agent": USERAGENT });
+  const headers = ajax
+    ? Headers.set(baseHeaders, "X-Requested-With", "XMLHttpRequest")
+    : baseHeaders;
 
-  const response = await fetchFn(url, { headers });
-  if (!response.ok) {
-    throw new Error(`${response.status}: ${response.statusText} - ${url}`);
+  const response = yield* HttpClient.get(url, { headers });
+  if (response.status < 200 || response.status >= 300) {
+    const statusText = Option.match(HttpClientResponse.toWeb(response), {
+      onNone: () => "",
+      onSome: (webResponse) => webResponse.statusText,
+    });
+    return yield* new ViralAgendaAlmadaError({
+      message: `${response.status}: ${statusText} - ${url}`,
+    });
   }
 
   return response;
-}
+});
 
-export async function scrape(fetchFn: FetchFn): Promise<RSSData> {
-  const firstResponse = await fetchResponse(fetchFn, `${BASE_URL}?perpage=${PAGE_SIZE}`, false);
-  const firstPage = parsePage(await firstResponse.text());
+export const get = Effect.gen(function* () {
+  const firstResponse = yield* fetchHtml(`${BASE_URL}?perpage=${PAGE_SIZE}`, false);
+  const firstPage = parsePage(yield* firstResponse.text);
   const entriesById = new Map(firstPage.entries.map((entry) => [entry.id, entry]));
   let hasOngoingMarker = firstPage.hasOngoingMarker;
   let hasPastMarker = firstPage.hasPastMarker;
@@ -177,17 +185,15 @@ export async function scrape(fetchFn: FetchFn): Promise<RSSData> {
 
   for (let pageIndex = 1; pageIndex < MAX_PAGES; pageIndex += 1) {
     const offset = pageIndex * PAGE_SIZE;
-    const response = await fetchResponse(
-      fetchFn,
-      getAjaxUrl(offset, hasPastMarker, hasOngoingMarker),
-      true,
-    );
-    const payloadResult = safeParse(ViralAgendaAjaxPayloadSchema, await response.json());
-    if (!payloadResult.success) {
-      throw new Error("Invalid Viral Agenda pagination response");
+    const response = yield* fetchHtml(getAjaxUrl(offset, hasPastMarker, hasOngoingMarker), true);
+    const payloadResult = decodeAjaxPayload(yield* response.json);
+    if (Option.isNone(payloadResult)) {
+      return yield* new ViralAgendaAlmadaError({
+        message: "Invalid Viral Agenda pagination response",
+      });
     }
 
-    const payload: ViralAgendaAjaxPayload = payloadResult.output;
+    const payload = payloadResult.value;
     const page = parsePage(payload.html);
     const previousEntryCount = entriesById.size;
     hasOngoingMarker ||= page.hasOngoingMarker;
@@ -203,8 +209,4 @@ export async function scrape(fetchFn: FetchFn): Promise<RSSData> {
   }
 
   return buildFeed([...entriesById.values()]);
-}
-
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  return scrape(fetch);
-}
+}).pipe(Effect.withSpan("viralAgendaAlmada.get"));

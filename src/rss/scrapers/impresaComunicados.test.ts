@@ -4,11 +4,7 @@ import html from "./__fixtures__/impresa-comunicados.html";
 
 describe("impresaComunicados scraper", () => {
   it("parses comunicados from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.impresa.pt/pt/comunicados");
     expect(result.link).toBe("https://www.impresa.pt/pt/comunicados");
@@ -26,11 +22,7 @@ describe("impresaComunicados scraper", () => {
   });
 
   it("extracts all entries from the page", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // Verify each entry has required fields
     for (const entry of result.entries) {
@@ -42,11 +34,7 @@ describe("impresaComunicados scraper", () => {
   });
 
   it("correctly parses entry details", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // Check specific entry details from our fixture
     expect(result.entries.length).toBe(3);

@@ -4,11 +4,7 @@ import html from "./__fixtures__/dentsu-news-releases.html";
 
 describe("dentsuNewsReleases scraper", () => {
   it("parses news releases from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.group.dentsu.com/en/news/release");
     expect(result.link).toBe("https://www.group.dentsu.com/en/news/release");
@@ -20,11 +16,7 @@ describe("dentsuNewsReleases scraper", () => {
   });
 
   it("extracts all entries from the page", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // The fixture contains 5 articles
     expect(result.entries.length).toBe(5);
@@ -39,11 +31,7 @@ describe("dentsuNewsReleases scraper", () => {
   });
 
   it("parses first entry correctly", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     const firstEntry = result.entries[0];
     expect(firstEntry.id).toBe("https://www.group.dentsu.com/en/news/release/001593.html");
@@ -53,11 +41,7 @@ describe("dentsuNewsReleases scraper", () => {
   });
 
   it("handles external links correctly", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // The fifth entry has an external link
     const externalEntry = result.entries[4];
@@ -68,11 +52,7 @@ describe("dentsuNewsReleases scraper", () => {
   });
 
   it("handles PDF links correctly", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // The fourth entry is a PDF link
     const pdfEntry = result.entries[3];
@@ -82,11 +62,7 @@ describe("dentsuNewsReleases scraper", () => {
   });
 
   it("parses dates with extra whitespace correctly", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // Third entry has "Dec  2, 2025" (extra space for single-digit day)
     const thirdEntry = result.entries[2];

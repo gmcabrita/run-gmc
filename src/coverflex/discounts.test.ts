@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
+import { Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parse } from "valibot";
+import { runTest } from "../testing";
 import discountsFixture from "./__fixtures__/discounts.json";
 import translationsFixture from "./__fixtures__/translations.json";
 import {
@@ -14,8 +15,9 @@ import {
 } from "./discounts";
 import { CoverflexDiscountsResponseSchema, CoverflexTranslationsSchema } from "./schemas";
 
-const discounts = parse(CoverflexDiscountsResponseSchema, discountsFixture).discounts.list;
-const translations = parse(CoverflexTranslationsSchema, translationsFixture);
+const discounts = Schema.decodeUnknownSync(CoverflexDiscountsResponseSchema)(discountsFixture)
+  .discounts.list;
+const translations = Schema.decodeSync(CoverflexTranslationsSchema)(translationsFixture);
 const [digIn, credilink, fitnessUp] = discounts;
 
 function discountsResponse(list: ReadonlyArray<unknown>) {
@@ -76,7 +78,7 @@ describe("coverflex discounts", () => {
     const fetchSpy = mockFetch([discountsFixture.discounts.list[0]]);
     const sendSpy = vi.spyOn(env.EMAIL, "send").mockResolvedValue({ messageId: "1" });
 
-    expect(await sendNewCoverflexDiscountsByEmail(env)).toEqual({
+    expect(await runTest(sendNewCoverflexDiscountsByEmail)).toEqual({
       emailed: true,
       newDiscounts: [{ id: digIn.id, partner_name: "111_dig_in" }],
     });
@@ -87,7 +89,7 @@ describe("coverflex discounts", () => {
 
     // Same list: no email and no translations request.
     fetchSpy.mockClear();
-    expect((await sendNewCoverflexDiscountsByEmail(env)).emailed).toBe(false);
+    expect((await runTest(sendNewCoverflexDiscountsByEmail)).emailed).toBe(false);
     expect(sendSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy.mock.calls.map(([input]) => new Request(input).url)).toEqual([
       COVERFLEX_DISCOUNTS_URL,
@@ -96,7 +98,7 @@ describe("coverflex discounts", () => {
     // A discount was added: email only that one.
     fetchSpy.mockRestore();
     mockFetch(discountsFixture.discounts.list.slice(0, 2));
-    expect(await sendNewCoverflexDiscountsByEmail(env)).toEqual({
+    expect(await runTest(sendNewCoverflexDiscountsByEmail)).toEqual({
       emailed: true,
       newDiscounts: [{ id: credilink.id, partner_name: "Credilink" }],
     });
@@ -107,12 +109,12 @@ describe("coverflex discounts", () => {
   it("does not email when a discount is removed", async () => {
     const fetchSpy = mockFetch(discountsFixture.discounts.list);
     const sendSpy = vi.spyOn(env.EMAIL, "send").mockResolvedValue({ messageId: "1" });
-    await sendNewCoverflexDiscountsByEmail(env);
+    await runTest(sendNewCoverflexDiscountsByEmail);
 
     fetchSpy.mockRestore();
     mockFetch(discountsFixture.discounts.list.slice(1));
 
-    expect((await sendNewCoverflexDiscountsByEmail(env)).emailed).toBe(false);
+    expect((await runTest(sendNewCoverflexDiscountsByEmail)).emailed).toBe(false);
     expect(sendSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -120,7 +122,7 @@ describe("coverflex discounts", () => {
     await env.RUN_GMC_GENERIC_CACHE_KV.put(COVERFLEX_DISCOUNT_IDS_KV_KEY, JSON.stringify(["a"]));
     mockFetch([]);
 
-    await expect(sendNewCoverflexDiscountsByEmail(env)).rejects.toThrow("empty list");
+    await expect(runTest(sendNewCoverflexDiscountsByEmail)).rejects.toThrow("empty list");
     expect(await env.RUN_GMC_GENERIC_CACHE_KV.get(COVERFLEX_DISCOUNT_IDS_KV_KEY)).toBe('["a"]');
   });
 });

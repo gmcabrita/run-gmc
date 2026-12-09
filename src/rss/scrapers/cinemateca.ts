@@ -1,5 +1,6 @@
+import { Clock, Effect } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, isValidRSSEntry, consume } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const BASE_URL = "https://www.cinemateca.pt/Programacao.aspx";
@@ -35,15 +36,15 @@ function parseDateTimeStrCinemateca(dateTimeStr: string): Date {
   );
 }
 
-function* generateNextDates(count: number = 50): Generator<string> {
-  const today = new Date();
+function* generateNextDates(now: Date, count: number = 50): Generator<string> {
+  const today = new Date(now);
   for (let i = 0; i < count; i++) {
     yield today.toISOString().split("T")[0];
     today.setDate(today.getDate() + 1);
   }
 }
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const entries: Array<CinematecaEntry> = [];
   let infoTitleCount = 0;
 
@@ -105,7 +106,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  const transformed = rewriter.transform(response);
+  const transformed = rewriter.transform(new Response(html));
   if (transformed.body) {
     await consume(transformed.body);
   }
@@ -146,43 +147,27 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const scrapeUrls = Array.from(generateNextDates()).map((date) => `${BASE_URL}?date=${date}`);
-  const allEntries: Array<RSSEntry> = [];
+const MAX_IN_FLIGHT = 10;
 
-  const MAX_IN_FLIGHT = 10;
-  for (let i = 0; i < scrapeUrls.length; i += MAX_IN_FLIGHT) {
-    const batch = scrapeUrls.slice(i, i + MAX_IN_FLIGHT);
-    const results = await Promise.all(
-      batch.map(async (url) => {
-        const response = await fetch(url, {
-          headers: { "user-agent": USERAGENT },
-        });
+export const get = Effect.gen(function* () {
+  const now = new Date(yield* Clock.currentTimeMillis);
+  const scrapeUrls = Array.from(generateNextDates(now)).map((date) => `${BASE_URL}?date=${date}`);
 
-        try {
-          return await parse(response);
-        } catch (error) {
-          try {
-            await response.body?.cancel();
-          } catch {
-            // ignore
-          }
-          throw error;
-        }
-      }),
-    );
-
-    for (const result of results) {
-      allEntries.push(...result.entries);
-    }
-  }
+  const results = yield* Effect.forEach(
+    scrapeUrls,
+    (url) =>
+      getText(url, { headers: { "user-agent": USERAGENT } }).pipe(
+        Effect.flatMap((html) => Effect.promise(() => parse(html))),
+      ),
+    { concurrency: MAX_IN_FLIGHT },
+  );
 
   return {
     description: "Programação da Cinemateca",
-    entries: allEntries,
+    entries: results.flatMap((result) => result.entries),
     id: BASE_URL,
     language: "pt",
     link: BASE_URL,
     title: "Programação Cinemateca",
-  };
-}
+  } satisfies RSSData;
+}).pipe(Effect.withSpan("cinemateca.get"));

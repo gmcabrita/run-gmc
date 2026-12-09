@@ -1,50 +1,53 @@
 import { Feed } from "feed";
-import { stripInvalidXmlChars } from "@rss/common";
-import {
-  array,
-  fallback,
-  looseObject,
-  nullish,
-  number,
-  parse,
-  pipe,
-  record,
-  safeParse,
-  string,
-  transform,
-  union,
-  unknown,
-} from "valibot";
-import type { InferOutput } from "valibot";
+import { Clock, Effect, Option, Schema, SchemaGetter } from "effect";
+import { getJson } from "@platform/http";
+import { GenericCacheKv } from "@platform/Kv";
+import { lenientOptional, stripInvalidXmlChars } from "@rss/common";
 
-const NamedValueSchema = looseObject({
-  name: string(),
+export const AGENDA_LX_KV_KEY = "agenda-lx-eventos";
+
+const NamedValueSchema = Schema.Struct({
+  name: Schema.String,
 });
-const OptionalTextSchema = fallback(nullish(string()), undefined);
-const TextListSchema = pipe(
-  union([array(string()), string()]),
-  transform((value) => (Array.isArray(value) ? value : value.length > 0 ? [value] : [])),
+const OptionalTextSchema = lenientOptional(Schema.NullOr(Schema.String));
+const TextListSchema = Schema.Union([Schema.Array(Schema.String), Schema.String]).pipe(
+  Schema.decodeTo(Schema.Array(Schema.String), {
+    decode: SchemaGetter.transform((value) =>
+      typeof value === "string" ? (value.length > 0 ? [value] : []) : value,
+    ),
+    encode: SchemaGetter.transform((value) => value),
+  }),
 );
-const AgendaLxEventSchema = looseObject({
-  categories_name_list: fallback(nullish(record(string(), NamedValueSchema)), undefined),
-  description: fallback(nullish(array(string())), undefined),
+const IdSchema = Schema.Union([Schema.String, Schema.Finite]).pipe(
+  Schema.decodeTo(Schema.String, {
+    decode: SchemaGetter.transform(String),
+    encode: SchemaGetter.transform((value) => value),
+  }),
+);
+const AgendaLxEventSchema = Schema.Struct({
+  categories_name_list: lenientOptional(
+    Schema.NullOr(Schema.Record(Schema.String, NamedValueSchema)),
+  ),
+  description: lenientOptional(Schema.NullOr(Schema.Array(Schema.String))),
   featured_media_large: OptionalTextSchema,
-  id: pipe(union([string(), number()]), transform(String)),
+  id: IdSchema,
   LastDate: OptionalTextSchema,
-  link: string(),
+  link: Schema.String,
   StartDate: OptionalTextSchema,
   string_dates: OptionalTextSchema,
   string_times: OptionalTextSchema,
-  subtitle: fallback(nullish(TextListSchema), undefined),
-  tags_name_list: fallback(nullish(record(string(), NamedValueSchema)), undefined),
-  title: fallback(nullish(looseObject({ rendered: OptionalTextSchema })), undefined),
-  venue: fallback(nullish(record(string(), looseObject({ name: OptionalTextSchema }))), undefined),
+  subtitle: lenientOptional(Schema.NullOr(TextListSchema)),
+  tags_name_list: lenientOptional(Schema.NullOr(Schema.Record(Schema.String, NamedValueSchema))),
+  title: lenientOptional(Schema.NullOr(Schema.Struct({ rendered: OptionalTextSchema }))),
+  venue: lenientOptional(
+    Schema.NullOr(Schema.Record(Schema.String, Schema.Struct({ name: OptionalTextSchema }))),
+  ),
 });
-const AgendaLxEventsPayloadSchema = array(unknown());
+const AgendaLxEventsPayloadSchema = Schema.Array(Schema.Unknown);
+const decodeAgendaLxEvent = Schema.decodeUnknownOption(AgendaLxEventSchema);
 
-type AgendaLxEvent = InferOutput<typeof AgendaLxEventSchema>;
-type AgendaLxEventsPayload = InferOutput<typeof AgendaLxEventsPayloadSchema>;
-type NamedValues = Record<string, InferOutput<typeof NamedValueSchema>> | null | undefined;
+type AgendaLxEvent = typeof AgendaLxEventSchema.Type;
+type NamedValues = { readonly [key: string]: typeof NamedValueSchema.Type } | null | undefined;
 
 const AGENDA_LX_CATEGORIES = [
   "cinema",
@@ -59,20 +62,16 @@ const AGENDA_LX_CATEGORIES = [
   "danca",
 ];
 
-function parseAgendaLxEvents(payload: AgendaLxEventsPayload): Array<AgendaLxEvent> {
-  return payload.flatMap((event) => {
-    const result = safeParse(AgendaLxEventSchema, event);
-    return result.success ? [result.output] : [];
-  });
+function parseAgendaLxEvents(payload: ReadonlyArray<unknown>): Array<AgendaLxEvent> {
+  return payload.flatMap((event) => Option.toArray(decodeAgendaLxEvent(event)));
 }
 
-async function fetchAgendaLxEvents(category: string): Promise<Array<AgendaLxEvent>> {
-  const response = await fetch(
+const fetchAgendaLxEvents = Effect.fn("agendaLx.fetchEvents")(function* (category: string) {
+  const payload = yield* getJson(AgendaLxEventsPayloadSchema)(
     `https://www.agendalx.pt/wp-json/agendalx/v1/events?per_page=5000&categories=${category}&_fields=id,link,title,subtitle,description,venue,categories_name_list,tags_name_list,StartDate,LastDate,string_dates,string_times,featured_media_large`,
   );
-  const payload = parse(AgendaLxEventsPayloadSchema, await response.json());
   return parseAgendaLxEvents(payload);
-}
+});
 
 function readVenue(event: AgendaLxEvent): string {
   if (!event.venue) {
@@ -124,7 +123,11 @@ function buildEventContent(event: AgendaLxEvent, title: string): string {
   return content;
 }
 
-function addEventsToFeed(feed: Feed, responses: Array<Array<AgendaLxEvent>>, now: Date): void {
+function addEventsToFeed(
+  feed: Feed,
+  responses: ReadonlyArray<ReadonlyArray<AgendaLxEvent>>,
+  now: Date,
+): void {
   const seenIds = new Set<string>();
 
   for (const responseEvents of responses) {
@@ -147,7 +150,8 @@ function addEventsToFeed(feed: Feed, responses: Array<Array<AgendaLxEvent>>, now
   }
 }
 
-export async function cacheAgendaLx(env: Env) {
+export const cacheAgendaLx = Effect.gen(function* () {
+  const now = new Date(yield* Clock.currentTimeMillis);
   const feed = new Feed({
     copyright: "",
     description: "Cultural events in Lisbon from AgendaLX",
@@ -155,13 +159,16 @@ export async function cacheAgendaLx(env: Env) {
     language: "pt",
     link: `https://www.agendalx.pt`,
     title: `AgendaLX Events`,
-    updated: new Date(),
+    updated: now,
   });
-  const responses = await Promise.all(AGENDA_LX_CATEGORIES.map(fetchAgendaLxEvents));
-  addEventsToFeed(feed, responses, new Date());
+  const responses = yield* Effect.forEach(AGENDA_LX_CATEGORIES, fetchAgendaLxEvents, {
+    concurrency: "unbounded",
+  });
+  addEventsToFeed(feed, responses, now);
 
   const rss2 = stripInvalidXmlChars(feed.rss2());
-  await env.RUN_GMC_GENERIC_CACHE_KV.put("agenda-lx-eventos", rss2);
+  const kv = yield* GenericCacheKv;
+  yield* kv.put(AGENDA_LX_KV_KEY, rss2);
 
   return rss2;
-}
+}).pipe(Effect.withSpan("agendaLx.cache"));

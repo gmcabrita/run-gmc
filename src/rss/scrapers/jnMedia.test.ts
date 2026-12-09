@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { parsePage, readFlightJsonRows, scrapeFirstPages } from "./jnMedia";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../../testing";
+import { get, parsePage, readFlightJsonRows } from "./jnMedia";
 
 const FIRST_PAGE_URL = "https://www.jn.pt/media";
 const SECOND_PAGE_URL = "https://www.jn.pt/media?page=2";
@@ -70,6 +71,10 @@ function createResponse(html: string) {
 }
 
 describe("jnMedia scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("reads JSON rows and skips text rows by byte length", () => {
     const payload = `0:{"a":1}\n${textRow("5", "x: ç\n1:{}")}2:["b"]\n3:I[1,[],"x"]\n`;
 
@@ -141,7 +146,7 @@ describe("jnMedia scraper", () => {
       [SECOND_PAGE_URL, createPageHtml([sectionList(2, [article("two"), article("three")])])],
     ]);
     const fetchCalls: Array<string> = [];
-    const fetchFn: typeof fetch = async (input) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = new Request(input).url;
       fetchCalls.push(url);
       const html = pages.get(url);
@@ -150,9 +155,9 @@ describe("jnMedia scraper", () => {
       }
 
       return createResponse(html);
-    };
+    });
 
-    const result = await scrapeFirstPages(fetchFn);
+    const result = await runTest(get);
 
     expect(fetchCalls).toEqual([FIRST_PAGE_URL, SECOND_PAGE_URL]);
     expect(result.id).toBe(FIRST_PAGE_URL);

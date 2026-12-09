@@ -1,4 +1,3 @@
-import type { ScraperContext } from "@rss/common";
 import { getMangaDexFeed, parseMangaDexFeed } from "@rss/mangaDex";
 import type { MangaDexFeedConfig, MangaDexFeedPayload } from "@rss/mangaDex";
 import type { RSSData } from "@rss/types";
@@ -17,6 +16,4 @@ export function parse(payload: MangaDexFeedPayload): RSSData {
   return parseMangaDexFeed(payload, config);
 }
 
-export function get(ctx: ScraperContext): Promise<RSSData> {
-  return getMangaDexFeed(ctx, config);
-}
+export const get = getMangaDexFeed(config);

@@ -1,17 +1,7 @@
+import { Effect, Option, Schema } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import {
-  array,
-  fallback,
-  looseObject,
-  nullish,
-  optional,
-  safeParse,
-  string,
-  unknown,
-} from "valibot";
-import type { InferOutput } from "valibot";
 
 const BASE_URL = "https://www.kernel.sh/";
 const BLOG_URL = "https://www.kernel.sh/blog";
@@ -20,24 +10,31 @@ const DESCRIPTION = "Engineering Blog for Fast Browser Agents";
 const NEXT_DATA_PREFIX = 'self.__next_f.push([1,"';
 const POSTS_MARKER = '"posts":';
 
-const KernelPostImageSchema = looseObject({
-  asset: looseObject({
-    url: string(),
+const KernelPostImageSchema = Schema.Struct({
+  asset: Schema.Struct({
+    url: Schema.String,
   }),
 });
-const KernelPostSchema = looseObject({
-  excerpt: fallback(nullish(string()), undefined),
-  mainImage: optional(unknown()),
-  previewImage: optional(unknown()),
-  publishedAt: string(),
-  slug: looseObject({
-    current: string(),
+const KernelPostSchema = Schema.Struct({
+  excerpt: Schema.optional(Schema.NullOr(Schema.String)).pipe(
+    Schema.catchDecoding(() => Effect.succeedSome(undefined)),
+  ),
+  mainImage: Schema.optional(Schema.Unknown),
+  previewImage: Schema.optional(Schema.Unknown),
+  publishedAt: Schema.String,
+  slug: Schema.Struct({
+    current: Schema.String,
   }),
-  title: string(),
+  title: Schema.String,
 });
-const KernelPostListSchema = array(unknown());
+const KernelPostListSchema = Schema.Array(Schema.Unknown);
 
-type KernelPost = InferOutput<typeof KernelPostSchema>;
+const decodeString = Schema.decodeUnknownOption(Schema.String);
+const decodeKernelPostImage = Schema.decodeUnknownOption(KernelPostImageSchema);
+const decodeKernelPost = Schema.decodeUnknownOption(KernelPostSchema);
+const decodeKernelPostList = Schema.decodeUnknownOption(KernelPostListSchema);
+
+type KernelPost = typeof KernelPostSchema.Type;
 
 function normalizeWhitespace(text: string): string {
   return text.replaceAll(/\s+/g, " ").trim();
@@ -53,8 +50,7 @@ function parseDate(value: string): Date | undefined {
 }
 
 function parseJsonStringLiteral(content: string): string | undefined {
-  const result = safeParse(string(), JSON.parse(`"${content}"`));
-  return result.success ? result.output : undefined;
+  return Option.getOrUndefined(decodeString(JSON.parse(`"${content}"`)));
 }
 
 function decodeNextDataScripts(html: string): Array<string> {
@@ -156,14 +152,12 @@ function parsePost(payload: KernelPost): RSSEntry | undefined {
     return undefined;
   }
 
-  const previewImageResult = safeParse(KernelPostImageSchema, payload.previewImage);
-  const mainImageResult = safeParse(KernelPostImageSchema, payload.mainImage);
   const link = new URL(`/blog/${payload.slug.current}`, BASE_URL).toString();
-  const imageURL = previewImageResult.success
-    ? previewImageResult.output.asset.url
-    : mainImageResult.success
-      ? mainImageResult.output.asset.url
-      : undefined;
+  const imageURL = decodeKernelPostImage(payload.previewImage).pipe(
+    Option.orElse(() => decodeKernelPostImage(payload.mainImage)),
+    Option.map((image) => image.asset.url),
+    Option.getOrUndefined,
+  );
   const datetime = parseDate(payload.publishedAt);
   const entry: RSSEntry = {
     id: link,
@@ -184,20 +178,17 @@ function parsePost(payload: KernelPost): RSSEntry | undefined {
 }
 
 function parsePostsJson(json: string): Array<RSSEntry> {
-  const listResult = safeParse(KernelPostListSchema, JSON.parse(json));
-  if (!listResult.success) {
-    return [];
-  }
+  const posts = Option.getOrElse(decodeKernelPostList(JSON.parse(json)), () => []);
 
-  return listResult.output.flatMap((post) => {
-    const postResult = safeParse(KernelPostSchema, post);
-    if (!postResult.success) {
-      return [];
-    }
-
-    const entry = parsePost(postResult.output);
-    return entry ? [entry] : [];
-  });
+  return posts.flatMap((post) =>
+    Option.match(decodeKernelPost(post), {
+      onNone: () => [],
+      onSome: (decoded) => {
+        const entry = parsePost(decoded);
+        return entry ? [entry] : [];
+      },
+    }),
+  );
 }
 
 function extractEntries(html: string): Array<RSSEntry> {
@@ -211,9 +202,7 @@ function extractEntries(html: string): Array<RSSEntry> {
   });
 }
 
-export async function parse(response: Response): Promise<RSSData> {
-  const html = await response.text();
-
+export function parse(html: string): RSSData {
   return {
     description: DESCRIPTION,
     entries: extractEntries(html)
@@ -230,14 +219,7 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(BLOG_URL, {
-    headers: {
-      accept: "text/html",
-      "user-agent": USERAGENT,
-    },
-    redirect: "follow",
-  });
-
-  return parse(response);
-}
+export const get = Effect.map(
+  getText(BLOG_URL, { headers: { accept: "text/html", "user-agent": USERAGENT } }),
+  parse,
+);

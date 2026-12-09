@@ -2,15 +2,9 @@ import { describe, expect, it } from "vitest";
 import { parse } from "./brokenBrowserBlog";
 import html from "./__fixtures__/broken-browser-blog.html";
 
-function createResponse() {
-  return new Response(html, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
-
 describe("brokenBrowserBlog scraper", () => {
   it("parses directory entries", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.id).toBe("https://brokenbrowser.com/");
     expect(result.link).toBe("https://brokenbrowser.com/");
@@ -21,7 +15,7 @@ describe("brokenBrowserBlog scraper", () => {
   });
 
   it("extracts link, title and date from slugs sorted newest first", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.entries[0]).toEqual({
       datetime: new Date("2026-05-09T00:00:00.000Z"),

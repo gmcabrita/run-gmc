@@ -8,9 +8,10 @@ import {
   groupBolWatchesByPage,
   normalizeBolHostname,
   parseBolEvents,
-  sendBolEventsByEmail,
+  sendBolEventsForWatches,
 } from "./index";
 import { BOL_WATCHES } from "./watches";
+import { runTest } from "../testing";
 import html from "./__fixtures__/cinemasaojorge.html";
 
 const page = "https://cinemasaojorge.bol.pt/";
@@ -127,7 +128,7 @@ describe("bol page requests", () => {
       { date: ["2099-01-01"], keyword: "terra a lua", page },
     ];
 
-    const results = await sendBolEventsByEmail(env, watches);
+    const results = await runTest(sendBolEventsForWatches(watches));
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(results.map((result) => result.watch)).toEqual(watches);
@@ -140,12 +141,12 @@ describe("bol page requests", () => {
       { date: ["2026-11-19"], keyword: "andre pinheiro", page },
     ];
 
-    const [first, second] = await sendBolEventsByEmail(env, watches);
+    const [first, second] = await runTest(sendBolEventsForWatches(watches));
     expect(first.sent.map((event) => event.id)).toEqual(["1_177394"]);
     expect(second.events.map((event) => event.id)).toEqual(["1_177394"]);
     expect(second.sent).toEqual([]);
 
-    const [again] = await sendBolEventsByEmail(env, watches);
+    const [again] = await runTest(sendBolEventsForWatches(watches));
     expect(again.sent).toEqual([]);
   });
 
@@ -155,10 +156,12 @@ describe("bol page requests", () => {
     );
 
     await expect(
-      sendBolEventsByEmail(env, [
-        { keyword: "mono", page },
-        { keyword: "terra a lua", page },
-      ]),
+      runTest(
+        sendBolEventsForWatches([
+          { keyword: "mono", page },
+          { keyword: "terra a lua", page },
+        ]),
+      ),
     ).rejects.toMatchObject({
       errors: [
         { message: `BOL watch "mono" on ${page} failed` },

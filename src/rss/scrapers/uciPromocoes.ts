@@ -1,27 +1,31 @@
+import { Effect, Schema } from "effect";
+import { FetchHttpClient, Headers, HttpClient, HttpClientResponse } from "effect/http";
 import { USERAGENT, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { array, looseObject, nullish, number, parse as parseValibot, string } from "valibot";
-import type { InferOutput } from "valibot";
 
 const BASE_URL = "https://www.ucicinemas.pt/promocoes/";
 const API_URL =
   "https://www.ucicinemas.pt/api/omnia/v1/pageList?friendly=/promocoes/&properties=promotionImage&properties=header&properties=introText";
 const IMAGE_BASE_URL = "https://www.ucicinemas.pt";
 
-const UciPromocoesPayloadSchema = array(
-  looseObject({
-    createDate: string(),
-    header: nullish(string()),
-    introText: nullish(string()),
-    name: string(),
-    nodeId: number(),
-    promotionImage: nullish(looseObject({ desktop: string() })),
-    url: string(),
+const UciPromocoesPayloadSchema = Schema.Array(
+  Schema.Struct({
+    createDate: Schema.String,
+    header: Schema.optional(Schema.NullOr(Schema.String)),
+    introText: Schema.optional(Schema.NullOr(Schema.String)),
+    name: Schema.String,
+    nodeId: Schema.Finite,
+    promotionImage: Schema.optional(Schema.NullOr(Schema.Struct({ desktop: Schema.String }))),
+    url: Schema.String,
   }),
 );
 
-type UciPromocoesPayload = InferOutput<typeof UciPromocoesPayloadSchema>;
+type UciPromocoesPayload = typeof UciPromocoesPayloadSchema.Type;
+
+export class UciPromocoesError extends Schema.TaggedError<
+  UciPromocoesError,
+  { readonly brand: unique symbol }
+>()("UciPromocoesError", { message: Schema.String }) {}
 
 export function parse(json: UciPromocoesPayload): RSSData {
   const entries: Array<RSSEntry> = json
@@ -55,50 +59,46 @@ export function parse(json: UciPromocoesPayload): RSSData {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const baseHeaders = {
+export const get = Effect.gen(function* () {
+  const baseHeaders = Headers.fromInput({
     accept: "application/json, text/plain, */*",
     "user-agent": USERAGENT,
-  };
+  });
 
   let currentUrl = API_URL;
   const cookies: Array<string> = [];
   const maxRedirects = 10;
 
   for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount += 1) {
-    const requestHeaders = new Headers(baseHeaders);
-    if (cookies.length > 0) {
-      requestHeaders.set("cookie", cookies.join("; "));
-    }
+    const headers =
+      cookies.length > 0 ? Headers.set(baseHeaders, "cookie", cookies.join("; ")) : baseHeaders;
 
-    const response = await fetch(currentUrl, {
-      headers: requestHeaders,
-      method: "GET",
-      redirect: "manual",
-    });
+    const response = yield* HttpClient.get(currentUrl, { headers }).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+    );
 
-    // Collect set-cookie headers
-    const setCookieHeaders = response.headers.getSetCookie?.() || [];
-    for (const setCookie of setCookieHeaders) {
-      const cookiePart = setCookie.split(";")[0];
-      if (cookiePart && !cookies.includes(cookiePart)) {
+    for (const { name, valueEncoded } of response.cookies.cookies) {
+      const cookiePart = `${name}=${valueEncoded}`;
+      if (!cookies.includes(cookiePart)) {
         cookies.push(cookiePart);
       }
     }
 
     // Follow redirects that include a destination.
     const isRedirect = response.status >= 300 && response.status < 400;
-    const location = isRedirect ? response.headers.get("location") : undefined;
+    const location = isRedirect ? response.headers.location : undefined;
     if (!location) {
-      return parse(parseValibot(UciPromocoesPayloadSchema, await response.json()));
+      return parse(yield* HttpClientResponse.schemaBodyJson(UciPromocoesPayloadSchema)(response));
     }
 
     if (redirectCount === maxRedirects) {
-      throw new Error(`Too many redirects while fetching ${API_URL}`);
+      return yield* new UciPromocoesError({
+        message: `Too many redirects while fetching ${API_URL}`,
+      });
     }
 
     currentUrl = new URL(location, currentUrl).toString();
   }
 
-  throw new Error(`Failed to fetch ${API_URL}`);
-}
+  return yield* new UciPromocoesError({ message: `Failed to fetch ${API_URL}` });
+}).pipe(Effect.withSpan("uciPromocoes.get"));

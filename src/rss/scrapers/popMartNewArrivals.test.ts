@@ -1,5 +1,7 @@
+import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { get, parse } from "./popMartNewArrivals";
+import { runTest } from "../../testing";
+import { PopMartNewArrivalsError, get, parse } from "./popMartNewArrivals";
 
 const API_URL = "https://prod-uk-online-api.popmart.com/rpc/ec/spu/findNewProductCalendar";
 
@@ -95,7 +97,7 @@ describe("popMartNewArrivals scraper", () => {
   it("requests the Portuguese region from the API", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(payload));
 
-    const result = await get();
+    const result = await runTest(get);
 
     const request = new Request(...fetchSpy.mock.calls[0]);
     expect(request.url).toBe(API_URL);
@@ -108,6 +110,9 @@ describe("popMartNewArrivals scraper", () => {
   it("reports failed API requests", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 403 }));
 
-    await expect(get()).rejects.toThrow("POP MART new arrivals request failed: 403");
+    const error = await runTest(Effect.flip(get));
+
+    expect(error).toBeInstanceOf(PopMartNewArrivalsError);
+    expect(error.message).toBe("POP MART new arrivals request failed: 403");
   });
 });

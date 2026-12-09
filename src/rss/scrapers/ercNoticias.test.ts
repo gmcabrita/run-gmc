@@ -4,11 +4,7 @@ import html from "./__fixtures__/erc-noticias.html";
 
 describe("ercNoticias scraper", () => {
   it("parses news from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.erc.pt/pt/a-erc/noticias/");
     expect(result.link).toBe("https://www.erc.pt/pt/a-erc/noticias/");
@@ -25,11 +21,7 @@ describe("ercNoticias scraper", () => {
   });
 
   it("extracts all entries from the page", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // Verify each entry has required fields
     for (const entry of result.entries) {

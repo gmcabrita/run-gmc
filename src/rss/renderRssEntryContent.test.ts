@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Hono } from "hono";
-import { createRssHandler, escapeHtml, renderRssEntryContent } from "./scrapers";
+import { escapeHtml, renderRssEntryContent, renderRssFeed } from "./render";
 
 describe("renderRssEntryContent", () => {
   it("adds the text paragraph when the entry has text", () => {
@@ -39,21 +38,19 @@ describe("renderRssEntryContent escaping", () => {
   });
 });
 
-describe("createRssHandler", () => {
-  it("adds a self link and puts description before content:encoded", async () => {
-    const app = new Hono<{ Bindings: Env }>();
-    app.get(
-      "/rss.test",
-      createRssHandler(async () => ({
+describe("renderRssFeed", () => {
+  it("adds a self link and puts description before content:encoded", () => {
+    const xml = renderRssFeed(
+      {
         entries: [{ id: "1", link: "https://example.com/post", title: 'A "quoted" title' }],
         id: "https://example.com",
         language: "en",
         link: "https://example.com",
         title: "Test",
-      })),
+      },
+      "https://run.example/rss.test",
+      new Date("2025-01-01T00:00:00Z"),
     );
-
-    const xml = await (await app.request("https://run.example/rss.test")).text();
 
     expect(xml).toContain(
       '<atom:link href="https://run.example/rss.test" rel="self" type="application/rss+xml"/>',

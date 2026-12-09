@@ -3,7 +3,7 @@ import { parse, parseCardDate } from "./clubeDaCriatividadeNoticias";
 import html from "./__fixtures__/clube-da-criatividade-noticias.html";
 
 async function parseFixture() {
-  return parse(new Response(html, { headers: { "Content-Type": "text/html" } }));
+  return parse(html);
 }
 
 describe("clubeDaCriatividadeNoticias scraper", () => {

@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../testing";
 import {
   BRILLIANT_MADE_STORES,
   checkBrilliantMadeStore,
@@ -45,7 +46,7 @@ describe("brilliantMade", () => {
   it("does not email while the store redirects to /sorry", async () => {
     mockFetch({ [PLUSHIES_URL]: () => sorryRedirect(PLUSHIES_URL) });
 
-    const result = await checkBrilliantMadeStore(env, PLUSHIES);
+    const result = await runTest(checkBrilliantMadeStore(PLUSHIES));
 
     expect(result).toMatchObject({ emailed: false, status: 302 });
   });
@@ -53,7 +54,7 @@ describe("brilliantMade", () => {
   it("does not email when rate limited", async () => {
     mockFetch({ [PLUSHIES_URL]: () => new Response("Too Many Requests", { status: 429 }) });
 
-    const result = await checkBrilliantMadeStore(env, PLUSHIES);
+    const result = await runTest(checkBrilliantMadeStore(PLUSHIES));
 
     expect(result).toMatchObject({ emailed: false, status: 429 });
   });
@@ -64,10 +65,10 @@ describe("brilliantMade", () => {
       [STICKERS_URL]: () => new Response("open", { status: 200 }),
     });
 
-    expect((await checkBrilliantMadeStore(env, PLUSHIES)).emailed).toBe(true);
-    expect((await checkBrilliantMadeStore(env, PLUSHIES)).emailed).toBe(false);
+    expect((await runTest(checkBrilliantMadeStore(PLUSHIES))).emailed).toBe(true);
+    expect((await runTest(checkBrilliantMadeStore(PLUSHIES))).emailed).toBe(false);
     // The other store has its own idempotency key.
-    expect((await checkBrilliantMadeStore(env, STICKERS)).emailed).toBe(true);
+    expect((await runTest(checkBrilliantMadeStore(STICKERS))).emailed).toBe(true);
   });
 
   it("emails again when the store reopens after closing", async () => {
@@ -77,17 +78,17 @@ describe("brilliantMade", () => {
         open ? new Response("open", { status: 200 }) : sorryRedirect(PLUSHIES_URL),
     });
 
-    expect((await checkBrilliantMadeStore(env, PLUSHIES)).emailed).toBe(true);
+    expect((await runTest(checkBrilliantMadeStore(PLUSHIES))).emailed).toBe(true);
     open = false;
-    expect((await checkBrilliantMadeStore(env, PLUSHIES)).emailed).toBe(false);
+    expect((await runTest(checkBrilliantMadeStore(PLUSHIES))).emailed).toBe(false);
     open = true;
-    expect((await checkBrilliantMadeStore(env, PLUSHIES)).emailed).toBe(true);
+    expect((await runTest(checkBrilliantMadeStore(PLUSHIES))).emailed).toBe(true);
   });
 
   it("does not follow the redirect", async () => {
     const fetchSpy = mockFetch({ [STICKERS_URL]: () => sorryRedirect(STICKERS_URL) });
 
-    await checkBrilliantMadeStore(env, STICKERS);
+    await runTest(checkBrilliantMadeStore(STICKERS));
 
     expect(fetchSpy.mock.calls[0]?.[1]).toMatchObject({ redirect: "manual" });
   });

@@ -4,11 +4,7 @@ import html from "./__fixtures__/impresa-investidores.html";
 
 describe("impresaInvestidores scraper", () => {
   it("parses investor news from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.impresa.pt/pt/investidores");
     expect(result.link).toBe("https://www.impresa.pt/pt/investidores");
@@ -26,11 +22,7 @@ describe("impresaInvestidores scraper", () => {
   });
 
   it("extracts all entries from the page", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // Verify each entry has required fields
     for (const entry of result.entries) {

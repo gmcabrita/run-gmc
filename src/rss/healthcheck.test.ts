@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   getHarkHealthcheckFailurePayloads,
@@ -43,32 +44,26 @@ describe("rssFeedHasAtLeastOneEntry", () => {
 
 describe("runRssHealthcheck", () => {
   it("fetches paths, checks items, and summarizes failures", async () => {
-    const response = await runRssHealthcheck(
-      ["/rss.a", "/rss.b", "/rss.c"],
-      "https://run.gmcabrita.com",
-      async (url) => {
+    const response = await Effect.runPromise(
+      runRssHealthcheck(["/rss.a", "/rss.b", "/rss.c"], "https://run.gmcabrita.com", (url) => {
         if (url === "https://run.gmcabrita.com/rss.a") {
-          return {
+          return Effect.succeed({
             body: "<rss><channel><item></item></channel></rss>",
             ok: true,
             statusCode: 200,
-          };
+          });
         }
 
         if (url === "https://run.gmcabrita.com/rss.b") {
-          return {
+          return Effect.succeed({
             body: "<rss><channel></channel></rss>",
             ok: true,
             statusCode: 200,
-          };
+          });
         }
 
-        return {
-          body: "",
-          ok: false,
-          statusCode: 500,
-        };
-      },
+        return Effect.succeed({ body: "", ok: false, statusCode: 500 });
+      }),
     );
 
     expect(response).toEqual({
@@ -85,9 +80,11 @@ describe("runRssHealthcheck", () => {
 
   it("marks thrown fetches as failed", async () => {
     await expect(
-      runRssHealthcheck(["/rss.a"], "https://run.gmcabrita.com", async () => {
-        throw new Error("failed");
-      }),
+      Effect.runPromise(
+        runRssHealthcheck(["/rss.a"], "https://run.gmcabrita.com", () =>
+          Effect.die(new Error("failed")),
+        ),
+      ),
     ).resolves.toEqual({
       failures: [{ statusCode: 500, url: "https://run.gmcabrita.com/rss.a" }],
       summary: {
@@ -98,25 +95,18 @@ describe("runRssHealthcheck", () => {
   });
 
   it("checks extra urls by status only", async () => {
-    const response = await runRssHealthcheck(
-      ["/rss.a"],
-      "https://run.gmcabrita.com",
-      async (url) => {
-        if (url === "https://run.gmcabrita.com/rss.a") {
-          return {
-            body: "<rss><channel><item></item></channel></rss>",
-            ok: true,
-            statusCode: 200,
-          };
-        }
-
-        return {
-          body: "",
-          ok: true,
-          statusCode: 200,
-        };
-      },
-      ["https://relay.example.com/healthz"],
+    const response = await Effect.runPromise(
+      runRssHealthcheck(
+        ["/rss.a"],
+        "https://run.gmcabrita.com",
+        (url) =>
+          Effect.succeed(
+            url === "https://run.gmcabrita.com/rss.a"
+              ? { body: "<rss><channel><item></item></channel></rss>", ok: true, statusCode: 200 }
+              : { body: "", ok: true, statusCode: 200 },
+          ),
+        ["https://relay.example.com/healthz"],
+      ),
     );
 
     expect(response).toEqual({

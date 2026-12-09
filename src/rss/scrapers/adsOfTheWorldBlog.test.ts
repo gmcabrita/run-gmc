@@ -4,11 +4,7 @@ import html from "./__fixtures__/ads-of-the-world.html";
 
 describe("adsOfTheWorldBlog scraper", () => {
   it("parses campaigns from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.adsoftheworld.com/blog/feed");
     expect(result.link).toBe("https://www.adsoftheworld.com/blog/feed");
@@ -26,11 +22,7 @@ describe("adsOfTheWorldBlog scraper", () => {
   });
 
   it("extracts all entries from the page", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // Verify each entry has required fields
     for (const entry of result.entries) {
@@ -41,11 +33,7 @@ describe("adsOfTheWorldBlog scraper", () => {
   });
 
   it("formats title with brand, campaign and agency", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // First entry should be "auto.rubusiness | Off to '26! | Agency: Shchi"
     const firstEntry = result.entries[0];

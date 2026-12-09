@@ -1,54 +1,51 @@
+import { Clock, Effect, Schema } from "effect";
+import { HttpClient } from "effect/http";
 import { USERAGENT, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import {
-  array,
-  looseObject,
-  nullish,
-  number,
-  parse as parseValibot,
-  string,
-  unknown,
-} from "valibot";
-import type { InferInput } from "valibot";
 
 const BASE_URL = "https://store.epicgames.com/en-US/free-games";
 
-const EpicMobileOfferSchema = looseObject({
-  content: looseObject({
-    catalogItemId: string(),
-    categories: nullish(array(string())),
-    mapping: looseObject({ slug: string() }),
-    purchase: nullish(
-      array(
-        looseObject({
-          price: looseObject({ decimalPrice: number() }),
-          purchaseType: string(),
-        }),
+type Platform = "ios" | "android";
+
+const EpicMobileOfferSchema = Schema.Struct({
+  content: Schema.Struct({
+    catalogItemId: Schema.String,
+    categories: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+    mapping: Schema.Struct({ slug: Schema.String }),
+    purchase: Schema.optional(
+      Schema.NullOr(
+        Schema.Array(
+          Schema.Struct({
+            price: Schema.Struct({ decimalPrice: Schema.Finite }),
+            purchaseType: Schema.String,
+          }),
+        ),
       ),
     ),
-    title: string(),
+    title: Schema.String,
   }),
 });
-const EpicMobileDiscoverPayloadSchema = looseObject({
-  data: array(
-    looseObject({
-      offers: array(unknown()),
-      type: string(),
+const EpicMobileOffersSchema = Schema.Array(EpicMobileOfferSchema);
+const EpicMobileDiscoverPayloadSchema = Schema.Struct({
+  data: Schema.Array(
+    Schema.Struct({
+      offers: Schema.Array(Schema.Unknown),
+      type: Schema.String,
     }),
   ),
 });
 
-type EpicMobileDiscoverPayload = InferInput<typeof EpicMobileDiscoverPayloadSchema>;
+type EpicMobileDiscoverPayload = typeof EpicMobileDiscoverPayloadSchema.Encoded;
+type EpicMobileOffers = typeof EpicMobileOffersSchema.Type;
 
-export async function parse(
-  payload: EpicMobileDiscoverPayload,
-  platform: "ios" | "android",
-): Promise<RSSData> {
-  const json = parseValibot(EpicMobileDiscoverPayloadSchema, payload);
-  const freeGames = json.data.find((item) => item.type === "freeGame");
-  const offers = parseValibot(array(EpicMobileOfferSchema), freeGames?.offers ?? []);
+// Only the free games section is decoded: other sections hold offers of other shapes.
+function findFreeGameOffers(
+  payload: typeof EpicMobileDiscoverPayloadSchema.Type,
+): ReadonlyArray<unknown> {
+  return payload.data.find((item) => item.type === "freeGame")?.offers ?? [];
+}
 
+function buildFeed(offers: EpicMobileOffers, platform: Platform, now: Date): RSSData {
   const entries: Array<RSSEntry> = offers
     .filter((game) => {
       return game.content.purchase?.find(
@@ -67,7 +64,7 @@ export async function parse(
       const id = game.content.catalogItemId;
 
       return {
-        datetime: new Date(),
+        datetime: now,
         id,
         link,
         text: title,
@@ -88,25 +85,32 @@ export async function parse(
   };
 }
 
-async function fetchForPlatform(
-  _ctx: ScraperContext,
-  platform: "ios" | "android",
-): Promise<RSSData> {
+export function parse(
+  payload: EpicMobileDiscoverPayload,
+  platform: Platform,
+  now: Date = new Date(),
+): RSSData {
+  const json = Schema.decodeSync(EpicMobileDiscoverPayloadSchema)(payload);
+  const offers = Schema.decodeUnknownSync(EpicMobileOffersSchema)(findFreeGameOffers(json));
+  return buildFeed(offers, platform, now);
+}
+
+const fetchForPlatform = Effect.fn("epicFreeMobileGames.fetchForPlatform")(function* (
+  platform: Platform,
+) {
   const apiUrl = `https://http-proxy.val.run/?finalUrl=https%3A%2F%2Fegs-platform-service.store.epicgames.com%2Fapi%2Fv2%2Fpublic%2Fdiscover%2Fhome%3Fcount%3D10%26country%3DPT%26locale%3Den%26platform%3D${platform}%26start%3D0%26store%3DEGS`;
 
-  const response = await fetch(apiUrl, {
-    headers: {
-      "user-agent": USERAGENT,
-    },
-  });
+  const response = yield* HttpClient.get(apiUrl, { headers: { "user-agent": USERAGENT } });
+  const json = yield* Schema.decodeUnknownEffect(EpicMobileDiscoverPayloadSchema)(
+    yield* response.json,
+  );
+  const offers = yield* Schema.decodeUnknownEffect(EpicMobileOffersSchema)(
+    findFreeGameOffers(json),
+  );
+  const now = yield* Clock.currentTimeMillis;
+  return buildFeed(offers, platform, new Date(now));
+});
 
-  return parse(await response.json(), platform);
-}
+export const getiOS = fetchForPlatform("ios");
 
-export async function getiOS(ctx: ScraperContext): Promise<RSSData> {
-  return fetchForPlatform(ctx, "ios");
-}
-
-export async function getAndroid(ctx: ScraperContext): Promise<RSSData> {
-  return fetchForPlatform(ctx, "android");
-}
+export const getAndroid = fetchForPlatform("android");

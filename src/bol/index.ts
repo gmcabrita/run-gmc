@@ -1,12 +1,11 @@
-import type { Hono } from "hono";
-import { idempotentSendEmail } from "@email";
+import { Cause, Effect, Exit, Option, Schema } from "effect";
+import { HttpClient } from "effect/http";
+import { Mailer } from "@email";
 import { USERAGENT } from "@rss/common";
-import { literal, looseObject, optional, safeParse, string } from "valibot";
-import type { InferOutput } from "valibot";
 import { BOL_WATCHES } from "./watches";
 
 const NOTIFICATION_EMAIL = "goncalo.mendes.cabrita@gmail.com";
-const BOL_REQUEST_TIMEOUT_MS = 15_000;
+const BOL_REQUEST_TIMEOUT = "15 seconds";
 // schema.org availability values that mean tickets can be bought.
 const BOL_AVAILABLE_VALUES: ReadonlySet<string> = new Set([
   "https://schema.org/InStock",
@@ -26,17 +25,19 @@ export type BolWatch = {
 // Venue pages embed one <script type="application/ld+json"> per event.
 // The pages also carry "Product" (gift cards) and "WebSite" entries, which this
 // schema rejects because of the "@type" literal.
-const BolEventSchema = looseObject({
-  "@type": literal("Event"),
-  name: string(),
-  offers: optional(looseObject({ availability: optional(string()) })),
-  productID: string(),
+const BolEventSchema = Schema.Struct({
+  "@type": Schema.Literal("Event"),
+  name: Schema.String,
+  offers: Schema.optional(Schema.Struct({ availability: Schema.optional(Schema.String) })),
+  productID: Schema.String,
   // Venue local time without a zone, e.g. "2026-10-24T14:00:00.0000000".
-  startDate: string(),
-  url: string(),
+  startDate: Schema.String,
+  url: Schema.String,
 });
 
-type BolEventJson = InferOutput<typeof BolEventSchema>;
+type BolEventJson = typeof BolEventSchema.Type;
+
+const decodeBolEvent = Schema.decodeUnknownOption(BolEventSchema);
 
 export type BolEvent = {
   available: boolean;
@@ -103,9 +104,9 @@ export function parseBolEvents(html: string): Array<BolEvent> {
   );
   const events: Array<BolEvent> = [];
   for (const [, body] of scripts) {
-    const parsed = safeParse(BolEventSchema, JSON.parse(body));
-    if (parsed.success) {
-      events.push(toBolEvent(parsed.output));
+    const parsed = decodeBolEvent(JSON.parse(body));
+    if (Option.isSome(parsed)) {
+      events.push(toBolEvent(parsed.value));
     }
   }
   return events;
@@ -158,16 +159,20 @@ export function buildBolEmail(watch: BolWatch, event: BolEvent) {
   return { body, subject };
 }
 
-async function fetchBolPage(url: string): Promise<string> {
-  const response = await fetch(url, {
+export class BolError extends Schema.TaggedError<BolError, { readonly brand: unique symbol }>()(
+  "BolError",
+  { message: Schema.String },
+) {}
+
+const fetchBolPage = Effect.fn("bol.fetchPage")(function* (url: string) {
+  const response = yield* HttpClient.get(url, {
     headers: { accept: "text/html", "user-agent": USERAGENT },
-    signal: AbortSignal.timeout(BOL_REQUEST_TIMEOUT_MS),
-  });
-  if (!response.ok) {
-    throw new Error(`BOL request failed with ${response.status}: ${url}`);
+  }).pipe(Effect.timeout(BOL_REQUEST_TIMEOUT));
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new BolError({ message: `BOL request failed with ${response.status}: ${url}` });
   }
-  return response.text();
-}
+  return yield* response.text;
+});
 
 // Groups watches by page URL so each page is requested once per run.
 // URLs are normalized, so "https://x.bol.pt" and "https://x.bol.pt/" share a group.
@@ -187,74 +192,61 @@ export function groupBolWatchesByPage(
   return groups;
 }
 
-async function notifyBolWatch(
-  env: Env,
+const notifyBolWatch = Effect.fn("bol.notifyWatch")(function* (
   watch: BolWatch,
   pageEvents: ReadonlyArray<BolEvent>,
-): Promise<BolWatchResult> {
+) {
+  const mailer = yield* Mailer;
   const events = filterBolEvents(pageEvents, watch);
   const sent: Array<BolEvent> = [];
 
   for (const event of events) {
     const { body, subject } = buildBolEmail(watch, event);
-    if (
-      await idempotentSendEmail(env, {
-        body,
-        idempotencyKey: await getBolIdempotencyKey(watch, event),
-        subject,
-        to: NOTIFICATION_EMAIL,
-      })
-    ) {
+    const idempotencyKey = yield* Effect.promise(() => getBolIdempotencyKey(watch, event));
+    if (yield* mailer.sendIdempotent({ body, idempotencyKey, subject, to: NOTIFICATION_EMAIL })) {
       sent.push(event);
     }
   }
 
-  return { events, sent, watch };
-}
+  const result: BolWatchResult = { events, sent, watch };
+  return result;
+});
 
-// Every watch runs even when an earlier one fails. Failures are rethrown
+const bolWatchFailure = (watch: BolWatch, cause: unknown) =>
+  new Error(`BOL watch "${watch.keyword}" on ${watch.page} failed`, { cause });
+
+// Every watch runs even when an earlier one fails. Failures are reported
 // together at the end so the run fails and Sentry reports every failure.
-export async function sendBolEventsByEmail(
-  env: Env,
-  watches: ReadonlyArray<BolWatch> = BOL_WATCHES,
-): Promise<Array<BolWatchResult>> {
+export const sendBolEventsForWatches = Effect.fn("bol.sendEventsByEmail")(function* (
+  watches: ReadonlyArray<BolWatch>,
+) {
   const results: Array<BolWatchResult> = [];
   const errors: Array<Error> = [];
 
   for (const [page, pageWatches] of groupBolWatchesByPage(watches)) {
-    let pageEvents: Array<BolEvent>;
-    try {
-      pageEvents = parseBolEvents(await fetchBolPage(page));
-    } catch (error) {
+    const pageExit = yield* Effect.exit(Effect.map(fetchBolPage(page), parseBolEvents));
+    if (Exit.isFailure(pageExit)) {
       // Report the page failure once per watch so each failed watch is named.
-      for (const watch of pageWatches) {
-        errors.push(
-          new Error(`BOL watch "${watch.keyword}" on ${watch.page} failed`, { cause: error }),
-        );
-      }
+      const cause = Cause.squash(pageExit.cause);
+      errors.push(...pageWatches.map((watch) => bolWatchFailure(watch, cause)));
       continue;
     }
 
     for (const watch of pageWatches) {
-      try {
-        results.push(await notifyBolWatch(env, watch, pageEvents));
-      } catch (error) {
-        errors.push(
-          new Error(`BOL watch "${watch.keyword}" on ${watch.page} failed`, { cause: error }),
-        );
+      const watchExit = yield* Effect.exit(notifyBolWatch(watch, pageExit.value));
+      if (Exit.isSuccess(watchExit)) {
+        results.push(watchExit.value);
+      } else {
+        errors.push(bolWatchFailure(watch, Cause.squash(watchExit.cause)));
       }
     }
   }
 
   if (errors.length > 0) {
-    throw new AggregateError(errors, `${errors.length} BOL watch(es) failed`);
+    return yield* Effect.fail(new AggregateError(errors, `${errors.length} BOL watch(es) failed`));
   }
 
   return results;
-}
+});
 
-export function addBolEndpoints(app: Hono<{ Bindings: Env }>): void {
-  app.get("/bol.sendEventsByEmail", async (ctx) => {
-    return ctx.json(await sendBolEventsByEmail(ctx.env));
-  });
-}
+export const sendBolEventsByEmail = sendBolEventsForWatches(BOL_WATCHES);

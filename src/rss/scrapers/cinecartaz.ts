@@ -1,8 +1,10 @@
+import { Effect } from "effect";
+import { Mailer } from "@email";
+import { getText } from "@platform/http";
 import { USERAGENT, isValidRSSEntry, consume } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { idempotentSendEmail } from "@email";
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const entries: Array<RSSEntry> = [];
   const rewriter = new HTMLRewriter()
     .on(".hobbie-card", {
@@ -44,7 +46,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  await consume(rewriter.transform(response).body);
+  await consume(rewriter.transform(new Response(html)).body);
   return {
     description: "Passatempos | Cinecartaz",
     entries: entries
@@ -63,22 +65,19 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(): Promise<RSSData> {
-  const response = await fetch("https://cinecartaz.publico.pt/passatempos", {
-    headers: {
-      "Content-Type": "text/html",
-      "user-agent": USERAGENT,
-    },
-  });
+export const get = getText("https://cinecartaz.publico.pt/passatempos", {
+  headers: {
+    "Content-Type": "text/html",
+    "user-agent": USERAGENT,
+  },
+}).pipe(Effect.flatMap((html) => Effect.promise(() => parse(html))));
 
-  return parse(response);
-}
-
-export async function sendCinecartazEntriesByEmail(env: Env) {
-  const data = await get();
+export const sendCinecartazEntriesByEmail = Effect.gen(function* () {
+  const mailer = yield* Mailer;
+  const data = yield* get;
 
   for (const entry of data.entries) {
-    await idempotentSendEmail(env, {
+    yield* mailer.sendIdempotent({
       body: `<h2><a href="${entry.link}">${entry.title}</a></h2>
               <p>${entry.text}</p>${entry.imageURL ? `<br><img src="${entry.imageURL}"></img>` : ""}`.trim(),
       idempotencyKey: `cinecartaz-${entry.id}`,
@@ -88,4 +87,4 @@ export async function sendCinecartazEntriesByEmail(env: Env) {
   }
 
   return data;
-}
+}).pipe(Effect.withSpan("cinecartaz.sendEntriesByEmail"));

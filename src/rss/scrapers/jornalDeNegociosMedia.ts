@@ -1,8 +1,8 @@
+import { Effect, Option, Result, Schema } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import type { HttpClientError } from "effect/http";
 import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { boolean, fallback, looseObject, safeParse, string } from "valibot";
-import type { InferOutput } from "valibot";
 
 const SITE_ORIGIN = "https://www.jornaldenegocios.pt";
 const SECTION_PATH = "/empresas/media";
@@ -13,13 +13,24 @@ const FIRST_PAGE_URL = new URL(
   SITE_ORIGIN,
 ).href;
 const REQUEST_RETRY_COUNT = 3;
-const RetryableFailureSchema = looseObject({
-  message: fallback(string(), ""),
-  retryable: fallback(boolean(), false),
+const ignoreInvalid = <S extends Schema.Top>(schema: S) =>
+  Schema.optional(schema).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined)));
+const RetryableFailureSchema = Schema.Struct({
+  message: ignoreInvalid(Schema.String),
+  retryable: ignoreInvalid(Schema.Boolean),
 });
+const decodeRetryableFailure = Schema.decodeUnknownOption(RetryableFailureSchema);
 
-type FetchFn = typeof fetch;
-type RetryableFailure = InferOutput<typeof RetryableFailureSchema>;
+class JornalDeNegociosError extends Schema.TaggedError<
+  JornalDeNegociosError,
+  { readonly brand: unique symbol }
+>()("JornalDeNegociosError", {
+  cause: Schema.optional(Schema.Defect()),
+  message: Schema.String,
+}) {}
+
+type LoadPageError = JornalDeNegociosError | HttpClientError.HttpClientError;
+type RetryableFailure = typeof RetryableFailureSchema.Type;
 
 interface DraftEntry extends RSSEntry {
   authorName: string;
@@ -37,7 +48,15 @@ interface ParsedPageResult {
 }
 
 function isRetryableFailure(failure: RetryableFailure): boolean {
-  return failure.retryable || failure.message.includes("Network connection lost");
+  return (
+    (failure.retryable ?? false) || (failure.message ?? "").includes("Network connection lost")
+  );
+}
+
+// Network failures from workerd reach this module wrapped: a failed fetch in an
+// `HttpClientError`, a failed body read in a `JornalDeNegociosError`.
+function readRetryableFailure(error: LoadPageError): RetryableFailure | undefined {
+  return Option.getOrUndefined(decodeRetryableFailure(error.cause));
 }
 
 function normalizeWhitespace(text: string): string {
@@ -86,20 +105,27 @@ function buildFallbackNextPageURL(currentPageURL: string): string {
   return url.toString();
 }
 
-async function fetchPage(url: string, fetchFn: FetchFn): Promise<Response> {
-  const response = await fetchFn(url, {
+const fetchPage = Effect.fn("jornalDeNegociosMedia.fetchPage")(function* (url: string) {
+  const response = yield* HttpClient.get(url, {
     headers: {
       accept: "text/html, */*;q=0.1",
       "user-agent": USERAGENT,
     },
   });
 
-  if (!response.ok) {
-    throw new Error(`Jornal de Negocios request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new JornalDeNegociosError({
+      message: `Jornal de Negocios request failed: ${response.status}`,
+    });
   }
 
-  return response;
-}
+  // The page is parsed while it streams, so a connection lost midway still
+  // yields the entries read until then.
+  return yield* Option.match(HttpClientResponse.toWeb(response), {
+    onNone: () => Effect.map(response.text, (html) => new Response(html)),
+    onSome: Effect.succeed,
+  });
+});
 
 function buildFeed(entries: Array<RSSEntry>): RSSData {
   return {
@@ -112,8 +138,8 @@ function buildFeed(entries: Array<RSSEntry>): RSSData {
   };
 }
 
-export async function parsePage(response: Response): Promise<LoadMorePage> {
-  return (await parsePageWithFallback(response)).page;
+export async function parsePage(html: string): Promise<LoadMorePage> {
+  return (await parsePageWithFallback(new Response(html))).page;
 }
 
 async function parsePageWithFallback(
@@ -202,8 +228,8 @@ async function parsePageWithFallback(
   try {
     await consume(body);
   } catch (error) {
-    const failure = safeParse(RetryableFailureSchema, error);
-    if (!failure.success || !isRetryableFailure(failure.output) || draftEntries.length === 0) {
+    const failure = decodeRetryableFailure(error);
+    if (Option.isNone(failure) || !isRetryableFailure(failure.value) || draftEntries.length === 0) {
       throw error;
     }
 
@@ -247,32 +273,42 @@ function shouldRetryLoad(failure: RetryableFailure | undefined, attempt: number)
   return Boolean(failure && isRetryableFailure(failure) && attempt < REQUEST_RETRY_COUNT - 1);
 }
 
-async function loadPage(url: string, fetchFn: FetchFn): Promise<LoadMorePage> {
+const loadPage = Effect.fn("jornalDeNegociosMedia.loadPage")(function* (url: string) {
   let bestPage: LoadMorePage | undefined;
-  let lastError: Error | undefined;
+  let lastError: LoadPageError | undefined;
 
   for (let attempt = 0; attempt < REQUEST_RETRY_COUNT; attempt += 1) {
-    try {
-      const response = await fetchPage(url, fetchFn);
-      const result = await parsePageWithFallback(response, buildFallbackNextPageURL(url));
-      bestPage = selectBestPage(bestPage, result.page);
+    const result = yield* Effect.result(
+      fetchPage(url).pipe(
+        Effect.flatMap((response) =>
+          Effect.tryPromise({
+            catch: (cause) =>
+              new JornalDeNegociosError({
+                cause,
+                message: "Failed to read Jornal de Negocios page",
+              }),
+            try: () => parsePageWithFallback(response, buildFallbackNextPageURL(url)),
+          }),
+        ),
+      ),
+    );
 
-      if (!result.isPartial || result.page.entries.length >= PAGE_SIZE) {
-        return result.page;
+    if (Result.isSuccess(result)) {
+      bestPage = selectBestPage(bestPage, result.success.page);
+
+      if (!result.success.isPartial || result.success.page.entries.length >= PAGE_SIZE) {
+        return result.success.page;
       }
-    } catch (error) {
-      if (error instanceof Error) {
-        lastError = error;
+      continue;
+    }
+
+    lastError = result.failure;
+    if (!shouldRetryLoad(readRetryableFailure(result.failure), attempt)) {
+      if (bestPage) {
+        return bestPage;
       }
 
-      const failure = safeParse(RetryableFailureSchema, error);
-      if (!shouldRetryLoad(failure.success ? failure.output : undefined, attempt)) {
-        if (bestPage) {
-          return bestPage;
-        }
-
-        throw error;
-      }
+      return yield* result.failure;
     }
   }
 
@@ -280,16 +316,18 @@ async function loadPage(url: string, fetchFn: FetchFn): Promise<LoadMorePage> {
     return bestPage;
   }
 
-  throw lastError ?? new Error("Failed to load Jornal de Negocios page");
-}
+  return yield* (
+    lastError ?? new JornalDeNegociosError({ message: "Failed to load Jornal de Negocios page" })
+  );
+});
 
-export async function scrapeFirstTwoPages(fetchFn: FetchFn): Promise<RSSData> {
+export const get = Effect.gen(function* () {
   const entries: Array<RSSEntry> = [];
   const seenIds = new Set<string>();
   let currentPageURL: string | undefined = FIRST_PAGE_URL;
 
   for (let pageNumber = 0; pageNumber < 2 && currentPageURL; pageNumber += 1) {
-    const page = await loadPage(currentPageURL, fetchFn);
+    const page: LoadMorePage = yield* loadPage(currentPageURL);
 
     for (const entry of page.entries) {
       if (seenIds.has(entry.id)) {
@@ -304,8 +342,4 @@ export async function scrapeFirstTwoPages(fetchFn: FetchFn): Promise<RSSData> {
   }
 
   return buildFeed(entries);
-}
-
-export async function get(_ctx: ScraperContext, fetchFn: FetchFn = fetch): Promise<RSSData> {
-  return scrapeFirstTwoPages(fetchFn);
-}
+});

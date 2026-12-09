@@ -4,11 +4,7 @@ import html from "./__fixtures__/fundo-ambiental.html";
 
 describe("fundoAmbiental scraper", () => {
   it("parses news from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.fundoambiental.pt/listagem-noticias.aspx");
     expect(result.link).toBe("https://www.fundoambiental.pt/listagem-noticias.aspx");
@@ -17,11 +13,7 @@ describe("fundoAmbiental scraper", () => {
   });
 
   it("extracts all required fields from entries", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     for (const entry of result.entries) {
       expect(entry.id).toBeTruthy();
@@ -32,15 +24,13 @@ describe("fundoAmbiental scraper", () => {
   });
 
   it("resolves relative entry links", async () => {
-    const response = new Response(`
+    const result = await parse(`
       <article class="register">
         <h2 class="register-title"><a href="noticia.aspx?id=1">Test news</a></h2>
         <p class="register-text">Test body</p>
         <time class="register-date">28-08-2026</time>
       </article>
     `);
-
-    const result = await parse(response);
 
     expect(result.entries).toHaveLength(1);
     expect(result.entries[0]?.id).toBe("noticia.aspx?id=1");

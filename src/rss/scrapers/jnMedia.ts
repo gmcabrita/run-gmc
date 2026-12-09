@@ -1,22 +1,7 @@
+import { Effect, Option, Schema } from "effect";
+import { HttpClient } from "effect/http";
 import { USERAGENT } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import {
-  array,
-  check,
-  fallback,
-  literal,
-  looseObject,
-  nullish,
-  minLength,
-  number,
-  pipe,
-  safeParse,
-  string,
-  tuple,
-  unknown,
-} from "valibot";
-import type { InferOutput } from "valibot";
 
 const SITE_ORIGIN = "https://www.jn.pt";
 const SECTION_PATH = "/media";
@@ -33,46 +18,63 @@ const COMMA = 0x2c;
 const NEWLINE = 0x0a;
 const TEXT_ROW_TAG = 0x54; // "T"
 
-type FetchFn = typeof fetch;
+class JnMediaError extends Schema.TaggedError<JnMediaError, { readonly brand: unique symbol }>()(
+  "JnMediaError",
+  { message: Schema.String },
+) {}
 
-const OptionalTextSchema = fallback(nullish(string()), undefined);
+const ignoreInvalid = <S extends Schema.Top>(schema: S) =>
+  Schema.optional(Schema.NullOr(schema)).pipe(
+    Schema.catchDecoding(() => Effect.succeedSome(undefined)),
+  );
+
+const OptionalTextSchema = ignoreInvalid(Schema.String);
 // Next.js uses `[1, "<chunk>"]` for payload text. Other push types carry no page data.
-const NextPayloadPushSchema = tuple([literal(1), string()]);
-const JnMediaSchema = looseObject({
+const NextPayloadPushSchema = Schema.Tuple([Schema.Literal(1), Schema.String]);
+const JnMediaSchema = Schema.Struct({
   MediaType: OptionalTextSchema,
   Url: OptionalTextSchema,
 });
-const JnArticleSchema = looseObject({
+const JnArticleSchema = Schema.Struct({
   Abstract: OptionalTextSchema,
   Date: OptionalTextSchema,
-  Media: fallback(nullish(array(unknown())), undefined),
+  Media: ignoreInvalid(Schema.Array(Schema.Unknown)),
   PreTitle: OptionalTextSchema,
   Title: OptionalTextSchema,
   Url: OptionalTextSchema,
 });
 // The section list object also has "PageContext", "PageSize" and "Offset".
 // "Page" separates it from navigation menus, which also have "Items".
-const JnArticleListSchema = looseObject({
-  Items: array(unknown()),
-  Page: number(),
+const JnArticleListSchema = Schema.Struct({
+  Items: Schema.Array(Schema.Unknown),
+  Page: Schema.Finite,
 });
 
 // Fallback when JN renames the list fields: any array of objects with a title and a
 // section URL. Navigation links use "Name", so the "Title" field excludes them.
-const JnSectionArticlesSchema = pipe(
-  array(looseObject({ Title: string(), Url: string() })),
-  minLength(1),
-  check((articles) => articles.every((article) => isSectionUrl(resolveUrl(article.Url)))),
+const JnSectionArticlesSchema = Schema.Array(
+  Schema.Struct({ Title: Schema.String, Url: Schema.String }),
+).check(
+  Schema.isMinLength(1),
+  Schema.makeFilter((articles) =>
+    articles.every((article) => isSectionUrl(resolveUrl(article.Url))),
+  ),
 );
 
-type JnArticle = InferOutput<typeof JnArticleSchema>;
+const decodeNextPayloadPush = Schema.decodeUnknownOption(NextPayloadPushSchema);
+const decodeJnMedia = Schema.decodeUnknownOption(JnMediaSchema);
+const decodeJnArticle = Schema.decodeUnknownOption(JnArticleSchema);
+const decodeJnArticleList = Schema.decodeUnknownOption(JnArticleListSchema);
+const decodeJnSectionArticles = Schema.decodeUnknownOption(JnSectionArticlesSchema);
+
+type JnArticle = typeof JnArticleSchema.Type;
 
 function readNextPayload(html: string): string {
   let payload = "";
   for (const match of html.matchAll(NEXT_PUSH_PATTERN)) {
-    const result = safeParse(NextPayloadPushSchema, JSON.parse(match[1]));
-    if (result.success) {
-      payload += result.output[1];
+    const push = decodeNextPayloadPush(JSON.parse(match[1]));
+    if (Option.isSome(push)) {
+      payload += push.value[1];
     }
   }
 
@@ -118,23 +120,16 @@ export function readFlightJsonRows(payload: string): Array<string> {
   return rows;
 }
 
-function findArticleList(jsonRows: Array<string>): Array<unknown> | undefined {
-  let listItems: Array<unknown> | undefined;
-  let sectionArticles: Array<unknown> | undefined;
+function findArticleList(jsonRows: Array<string>): ReadonlyArray<unknown> | undefined {
+  let listItems: ReadonlyArray<unknown> | undefined;
+  let sectionArticles: ReadonlyArray<unknown> | undefined;
   for (const row of jsonRows) {
     // The list sits deep in the React element tree. The reviver visits every value.
     JSON.parse(row, (_key, value: unknown) => {
-      const listResult = listItems ? undefined : safeParse(JnArticleListSchema, value);
-      if (listResult?.success) {
-        listItems = listResult.output.Items;
-      }
-
-      const articlesResult = sectionArticles
-        ? undefined
-        : safeParse(JnSectionArticlesSchema, value);
-      if (articlesResult?.success) {
-        sectionArticles = articlesResult.output;
-      }
+      listItems ??= Option.getOrUndefined(
+        Option.map(decodeJnArticleList(value), (list) => list.Items),
+      );
+      sectionArticles ??= Option.getOrUndefined(decodeJnSectionArticles(value));
 
       return value;
     });
@@ -176,11 +171,11 @@ function isSectionUrl(link: string | undefined): boolean {
   return url.origin === SITE_ORIGIN && url.pathname.startsWith(`${SECTION_PATH}/`);
 }
 
-function findImageUrl(media: Array<unknown> | null | undefined): string | undefined {
+function findImageUrl(media: ReadonlyArray<unknown> | null | undefined): string | undefined {
   for (const item of media ?? []) {
-    const result = safeParse(JnMediaSchema, item);
-    if (result.success && result.output.MediaType === "image") {
-      return resolveUrl(result.output.Url);
+    const decoded = decodeJnMedia(item);
+    if (Option.isSome(decoded) && decoded.value.MediaType === "image") {
+      return resolveUrl(decoded.value.Url);
     }
   }
 
@@ -204,44 +199,54 @@ function parseArticle(article: JnArticle): RSSEntry | undefined {
   };
 }
 
+const missingArticleListError = () =>
+  new JnMediaError({ message: "JN media page has no article list in its RSC payload" });
+
+function parseArticles(items: ReadonlyArray<unknown>): Array<RSSEntry> {
+  return items.flatMap((item) =>
+    Option.toArray(decodeJnArticle(item).pipe(Option.flatMapNullishOr(parseArticle))),
+  );
+}
+
 export function parsePage(html: string): Array<RSSEntry> {
   const items = findArticleList(readFlightJsonRows(readNextPayload(html)));
   if (!items) {
-    throw new Error("JN media page has no article list in its RSC payload");
+    throw missingArticleListError();
   }
 
-  return items.flatMap((item) => {
-    const result = safeParse(JnArticleSchema, item);
-    const entry = result.success ? parseArticle(result.output) : undefined;
-    return entry ? [entry] : [];
-  });
+  return parseArticles(items);
 }
 
 function pageUrl(page: number): string {
   return page === 1 ? BASE_URL : `${BASE_URL}?page=${page}`;
 }
 
-async function fetchPage(url: string, fetchFn: FetchFn): Promise<string> {
-  const response = await fetchFn(url, {
+const fetchPageEntries = Effect.fn("jnMedia.fetchPageEntries")(function* (url: string) {
+  const response = yield* HttpClient.get(url, {
     headers: {
       accept: "text/html,application/xhtml+xml",
       "user-agent": USERAGENT,
     },
   });
 
-  if (!response.ok) {
-    throw new Error(`JN media request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new JnMediaError({ message: `JN media request failed: ${response.status}` });
   }
 
-  return response.text();
-}
+  const items = findArticleList(readFlightJsonRows(readNextPayload(yield* response.text)));
+  if (!items) {
+    return yield* missingArticleListError();
+  }
 
-export async function scrapeFirstPages(fetchFn: FetchFn): Promise<RSSData> {
+  return parseArticles(items);
+});
+
+export const get = Effect.gen(function* () {
   const entries: Array<RSSEntry> = [];
   const seenIds = new Set<string>();
 
   for (let page = 1; page <= PAGE_COUNT; page += 1) {
-    for (const entry of parsePage(await fetchPage(pageUrl(page), fetchFn))) {
+    for (const entry of yield* fetchPageEntries(pageUrl(page))) {
       if (!seenIds.has(entry.id)) {
         seenIds.add(entry.id);
         entries.push(entry);
@@ -256,9 +261,5 @@ export async function scrapeFirstPages(fetchFn: FetchFn): Promise<RSSData> {
     language: "pt",
     link: BASE_URL,
     title: "JN - Média",
-  };
-}
-
-export async function get(_ctx: ScraperContext, fetchFn: FetchFn = fetch): Promise<RSSData> {
-  return scrapeFirstPages(fetchFn);
-}
+  } satisfies RSSData;
+});

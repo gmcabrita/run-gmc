@@ -1,9 +1,10 @@
+import { Effect, Option, Schema } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { extractTextItems } from "unpdf";
-import { array, number, object, parse, string } from "valibot";
-import type { InferOutput } from "valibot";
-import { idempotentSendEmail } from "@email";
-import { escapeHtml } from "../rss/scrapers";
-import { getAuthenticationToken } from "./util";
+import { Mailer } from "@email";
+import { GenericCacheKv } from "@platform/Kv";
+import { escapeHtml } from "@rss/render";
+import { CoverflexError, getAuthenticationToken } from "./util";
 import { CoverflexTechnologyResponseSchema } from "./schemas";
 import { diffCatalogueProducts, parseCatalogueProducts } from "./catalogueProducts";
 import type { CatalogueProduct, CatalogueProductsDiff } from "./catalogueProducts";
@@ -16,12 +17,18 @@ export const COVERFLEX_TECHNOLOGY_URL =
 export const COVERFLEX_APPLE_CATALOGUE_KV_KEY = "coverflex:apple_catalogue:products";
 const NOTIFICATION_EMAIL = "goncalo.mendes.cabrita@gmail.com";
 
-const StoredCatalogueSchema = object({
-  name: string(),
-  products: array(object({ price: number(), reference: string(), types: array(string()) })),
-  url: string(),
+const StoredCatalogueSchema = Schema.Struct({
+  name: Schema.String,
+  products: Schema.Array(
+    Schema.Struct({
+      price: Schema.Finite,
+      reference: Schema.String,
+      types: Schema.mutable(Schema.Array(Schema.String)),
+    }),
+  ),
+  url: Schema.String,
 });
-type StoredCatalogue = InferOutput<typeof StoredCatalogueSchema>;
+type StoredCatalogue = typeof StoredCatalogueSchema.Type;
 
 // The file URL is signed, so the query string changes on every request.
 function withoutQueryString(url: string): string {
@@ -30,12 +37,14 @@ function withoutQueryString(url: string): string {
   return parsed.href;
 }
 
-export async function getAppleCatalogueFile(env: Env) {
-  const options = {
+const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+export const getAppleCatalogueFile = Effect.gen(function* () {
+  const response = yield* HttpClient.get(COVERFLEX_TECHNOLOGY_URL, {
     headers: {
       accept: "application/json, text/plain, */*",
       "accept-language": "en-US,en;q=0.9,pt-PT;q=0.8,pt;q=0.7",
-      authorization: `Bearer ${await getAuthenticationToken(env)}`,
+      authorization: `Bearer ${yield* getAuthenticationToken}`,
       "cache-control": "no-cache",
       pragma: "no-cache",
       priority: "u=1, i",
@@ -49,53 +58,69 @@ export async function getAppleCatalogueFile(env: Env) {
       "x-coverflex-language": "en-GB",
       "x-coverflex-version": "1.218.3",
     },
-    method: "GET",
-  };
-
-  const response = await fetch(COVERFLEX_TECHNOLOGY_URL, options);
+  });
 
   if (response.status !== 200) {
-    throw new Error(`Error:  ${response.status}`);
+    return yield* new CoverflexError({ message: `Error:  ${response.status}` });
   }
 
-  const json = parse(CoverflexTechnologyResponseSchema, await response.json());
+  const json = yield* HttpClientResponse.schemaBodyJson(CoverflexTechnologyResponseSchema)(
+    response,
+  );
   if (json.benefit.slug !== "technology") {
-    throw new Error(`Response: ${JSON.stringify(json)}`);
+    return yield* new CoverflexError({ message: `Response: ${JSON.stringify(json)}` });
   }
 
   const product = json.benefit.products.find((product) => product.slug === "apple");
   const file = product?.files.find((file) => file.slug.includes("-en-"));
 
   if (!file) {
-    throw new Error("Apple catalogue file not found");
+    return yield* new CoverflexError({ message: "Apple catalogue file not found" });
   }
 
   return { name: file.name, url: file.url };
-}
+}).pipe(Effect.withSpan("coverflex.getAppleCatalogueFile"));
 
-async function downloadAppleCatalogue(url: string): Promise<ArrayBuffer> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Coverflex Apple catalogue download returned ${response.status}`);
+const downloadAppleCatalogue = Effect.fn("coverflex.downloadAppleCatalogue")(function* (
+  url: string,
+) {
+  const response = yield* HttpClient.get(url);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new CoverflexError({
+      message: `Coverflex Apple catalogue download returned ${response.status}`,
+    });
   }
-  return response.arrayBuffer();
-}
+  return yield* response.arrayBuffer;
+});
 
-async function parseAppleCatalogue(pdf: ArrayBuffer) {
-  const { items } = await extractTextItems(new Uint8Array(pdf));
-  const parsed = parseCatalogueProducts(items);
+const parseAppleCatalogue = Effect.fn("coverflex.parseAppleCatalogue")(function* (
+  pdf: ArrayBuffer,
+) {
+  const { items } = yield* Effect.tryPromise({
+    catch: (cause) => new CoverflexError({ message: errorMessage(cause) }),
+    try: () => extractTextItems(new Uint8Array(pdf)),
+  });
+  const parsed = yield* Effect.try({
+    catch: (cause) => new CoverflexError({ message: errorMessage(cause) }),
+    try: () => parseCatalogueProducts(items),
+  });
   // An empty list would be stored and make the next email list every product as new.
   if (parsed.products.length === 0) {
-    throw new Error("No products found in the Coverflex Apple catalogue");
+    return yield* new CoverflexError({
+      message: "No products found in the Coverflex Apple catalogue",
+    });
   }
   return parsed;
-}
+});
 
-async function getStoredAppleCatalogue(env: Env): Promise<StoredCatalogue | null> {
-  const stored = await env.RUN_GMC_GENERIC_CACHE_KV.get(COVERFLEX_APPLE_CATALOGUE_KV_KEY);
-  return stored === null ? null : parse(StoredCatalogueSchema, JSON.parse(stored));
-}
+const getStoredAppleCatalogue = Effect.gen(function* () {
+  const kv = yield* GenericCacheKv;
+  const stored = yield* kv.get(COVERFLEX_APPLE_CATALOGUE_KV_KEY);
+  if (Option.isNone(stored)) {
+    return null;
+  }
+  return yield* Schema.decodeEffect(Schema.fromJsonString(StoredCatalogueSchema))(stored.value);
+});
 
 const CELL = 'style="padding:4px 10px;border-bottom:1px solid #eee;vertical-align:top"';
 const HEADER_CELL = 'style="padding:4px 10px;border-bottom:2px solid #ccc;text-align:left"';
@@ -228,20 +253,21 @@ export function buildAppleCatalogueEmailBody({
   return sections.join("\n");
 }
 
-export async function sendAppleCatalogueByEmail(env: Env) {
-  const { name, url } = await getAppleCatalogueFile(env);
+export const sendAppleCatalogueByEmail = Effect.gen(function* () {
+  const { name, url } = yield* getAppleCatalogueFile;
   const stableUrl = withoutQueryString(url);
 
-  const previous = await getStoredAppleCatalogue(env);
+  const previous = yield* getStoredAppleCatalogue;
   if (previous?.url === stableUrl) {
     return;
   }
 
-  const { pagesWithUnmatchedPrices, products } = await parseAppleCatalogue(
-    await downloadAppleCatalogue(url),
+  const { pagesWithUnmatchedPrices, products } = yield* parseAppleCatalogue(
+    yield* downloadAppleCatalogue(url),
   );
 
-  await idempotentSendEmail(env, {
+  const mailer = yield* Mailer;
+  yield* mailer.sendIdempotent({
     body: buildAppleCatalogueEmailBody({
       current: { name, products, url },
       pagesWithUnmatchedPrices,
@@ -253,8 +279,9 @@ export async function sendAppleCatalogueByEmail(env: Env) {
   });
 
   // Store the products after the email, so a failed email is retried on the next run.
-  await env.RUN_GMC_GENERIC_CACHE_KV.put(
+  const kv = yield* GenericCacheKv;
+  yield* kv.put(
     COVERFLEX_APPLE_CATALOGUE_KV_KEY,
     JSON.stringify({ name, products, url: stableUrl } satisfies StoredCatalogue),
   );
-}
+}).pipe(Effect.withSpan("coverflex.sendAppleCatalogueByEmail"));

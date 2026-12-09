@@ -1,14 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { USERAGENT } from "@rss/common";
-import { parse, scrapeMediaApi } from "./expressoMedia";
+import { makeTestLayer, runTest } from "../../testing";
+import { get, parse } from "./expressoMedia";
 
 const API_URL =
   "https://expresso.pt/api/gs/expresso/v1/molecule/feed?categories=%2Fmedia-comunicacao&category=media-comunicacao&contentTypes=ARTICLE%2CSTREAM%2CNEWSLETTER%2CVIDEO&limit=20";
 const RELAY_URL = "https://relay.test";
-const RELAY_ENV = {
+const relayLayer = makeTestLayer({
   HTTP_RELAY_TOKEN: "relay-token",
   HTTP_RELAY_URL: RELAY_URL,
-};
+});
 
 const apiResponse = {
   contents: [
@@ -56,9 +57,11 @@ function createApiResponse() {
   });
 }
 
-const failedFetcher: typeof fetch = async () => new Response(null, { status: 403 });
-
 describe("expressoMedia scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("parses Expresso media entries", () => {
     const result = parse(apiResponse);
 
@@ -91,12 +94,12 @@ describe("expressoMedia scraper", () => {
 
   it("fetches the API through the HTTP relay", async () => {
     const requests: Array<Request> = [];
-    const relayFetcher: typeof fetch = async (input, init) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       requests.push(new Request(input, init));
       return createApiResponse();
-    };
+    });
 
-    const result = await scrapeMediaApi(RELAY_ENV, relayFetcher);
+    const result = await runTest(get, relayLayer);
 
     expect(requests).toHaveLength(1);
     const request = requests[0];
@@ -109,8 +112,8 @@ describe("expressoMedia scraper", () => {
   });
 
   it("reports failed API requests", async () => {
-    await expect(scrapeMediaApi(RELAY_ENV, failedFetcher)).rejects.toThrow(
-      "Expresso media request failed: 403",
-    );
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 403 }));
+
+    await expect(runTest(get, relayLayer)).rejects.toThrow("Expresso media request failed: 403");
   });
 });

@@ -1,4 +1,7 @@
-import { idempotentSendEmail } from "@email";
+import { DateTime, Effect } from "effect";
+import { FetchHttpClient, HttpClient } from "effect/http";
+import { Mailer } from "@email";
+import { EmailIdempotencyKv } from "@platform/Kv";
 import { USERAGENT } from "@rss/common";
 
 const NOTIFICATION_EMAIL = "goncalo.mendes.cabrita@gmail.com";
@@ -26,37 +29,41 @@ export function buildBrilliantMadeEmail(url: string, status: number, location: s
   };
 }
 
-export async function checkBrilliantMadeStore(env: Env, { name, url }: BrilliantMadeStore) {
+export const checkBrilliantMadeStore = Effect.fn("brilliantMade.checkStore")(function* ({
+  name,
+  url,
+}: BrilliantMadeStore) {
   // Read the redirect itself so the `/sorry` location stays visible.
-  const response = await fetch(url, {
-    headers: { "user-agent": USERAGENT },
-    redirect: "manual",
-  });
-  const location = response.headers.get("location");
-  await response.body?.cancel();
+  const response = yield* HttpClient.get(url, { headers: { "user-agent": USERAGENT } }).pipe(
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+  );
+  const location = response.headers.location ?? null;
+  const { status } = response;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = DateTime.formatIsoDateUtc(yield* DateTime.now);
   const idempotencyKey = `brilliant-made-${name}-${today}`;
 
   // Rate limited: the store state is unknown, so neither email nor clear the key.
-  if (response.status === 429) {
-    return { emailed: false, location, status: response.status, url };
+  if (status === 429) {
+    return { emailed: false, location, status, url };
   }
 
-  if (isBrilliantMadeStoreClosed(response.status, location)) {
+  if (isBrilliantMadeStoreClosed(status, location)) {
     // Clear today's key so a reopening later the same day emails again.
     // Read first so the every-5-minute check only spends a KV write after an email.
-    if ((await env.RUN_GMC_EMAIL_IDEMPOTENCY_KV.get(idempotencyKey)) !== null) {
-      await env.RUN_GMC_EMAIL_IDEMPOTENCY_KV.delete(idempotencyKey);
+    const kv = yield* EmailIdempotencyKv;
+    if ((yield* kv.get(idempotencyKey))._tag === "Some") {
+      yield* kv.delete(idempotencyKey);
     }
-    return { emailed: false, location, status: response.status, url };
+    return { emailed: false, location, status, url };
   }
 
-  const emailed = await idempotentSendEmail(env, {
-    ...buildBrilliantMadeEmail(url, response.status, location),
+  const mailer = yield* Mailer;
+  const emailed = yield* mailer.sendIdempotent({
+    ...buildBrilliantMadeEmail(url, status, location),
     expirationTtl: DAILY_IDEMPOTENCY_TTL_SECONDS,
     idempotencyKey,
     to: NOTIFICATION_EMAIL,
   });
-  return { emailed, location, status: response.status, url };
-}
+  return { emailed, location, status, url };
+});

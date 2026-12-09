@@ -1,14 +1,24 @@
+import { Cause, Effect, Exit } from "effect";
+
 // Every job runs to completion even when another fails, and each failure is
-// reported under its job name so concurrent failures are not hidden.
-export async function runCronJobs(jobs: Record<string, Promise<unknown>>): Promise<void> {
-  const entries = Object.entries(jobs);
-  const results = await Promise.allSettled(entries.map(([, job]) => job));
-  const errors = results.flatMap((result, index) =>
-    result.status === "rejected"
-      ? [new Error(`${entries[index][0]} failed`, { cause: result.reason })]
-      : [],
-  );
-  if (errors.length > 0) {
-    throw new AggregateError(errors, `${errors.length} cron job(s) failed`);
-  }
-}
+// reported under its job name so concurrent failures are not hidden. The
+// AggregateError keeps the shape Sentry's linkedErrorsIntegration follows.
+export const runCronJobs = <R = never>(
+  jobs: Record<string, Effect.Effect<unknown, Error, R>>,
+): Effect.Effect<void, AggregateError, R> =>
+  Effect.gen(function* () {
+    const entries = Object.entries(jobs);
+    const exits = yield* Effect.forEach(
+      entries,
+      ([name, job]) => Effect.exit(job.pipe(Effect.withSpan(`cron.${name}`))),
+      { concurrency: "unbounded" },
+    );
+    const errors = exits.flatMap((exit, index) =>
+      Exit.isFailure(exit)
+        ? [new Error(`${entries[index][0]} failed`, { cause: Cause.squash(exit.cause) })]
+        : [],
+    );
+    if (errors.length > 0) {
+      return yield* Effect.fail(new AggregateError(errors, `${errors.length} cron job(s) failed`));
+    }
+  });

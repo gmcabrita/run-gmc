@@ -1,17 +1,8 @@
-import type { Hono } from "hono";
-import { idempotentSendEmail } from "@email";
+import { Cause, Effect, Exit, Option, Schedule, Schema } from "effect";
+import { HttpClient } from "effect/http";
+import type { HttpClientError } from "effect/http";
+import { Mailer } from "@email";
 import { USERAGENT } from "@rss/common";
-import {
-  array,
-  fallback,
-  looseObject,
-  number,
-  optional,
-  parse as parseValibot,
-  safeParse,
-  string,
-} from "valibot";
-import type { GenericSchema, InferOutput } from "valibot";
 import { NOS_CINEMAS_WATCHES } from "./watches";
 
 const NOS_CINEMAS_ORIGIN = "https://www.cinemas.nos.pt";
@@ -22,11 +13,11 @@ const NOTIFICATION_EMAIL = "goncalo.mendes.cabrita@gmail.com";
 const NOS_CINEMAS_SEARCH_PAGE_SIZE = 10;
 // Upper bound on search pages per keyword so a broad keyword cannot run away.
 const NOS_CINEMAS_SEARCH_MAX_PAGES = 5;
-const NOS_CINEMAS_REQUEST_TIMEOUT_MS = 15_000;
+const NOS_CINEMAS_REQUEST_TIMEOUT = "15 seconds";
 // cinemas.nos.pt intermittently times out or returns 5xx. Each request is
 // retried this many times with exponential backoff before the watch fails.
 const NOS_CINEMAS_REQUEST_RETRY_COUNT = 3;
-const NOS_CINEMAS_REQUEST_RETRY_BASE_DELAY_MS = 1000;
+const NOS_CINEMAS_REQUEST_RETRY_BASE_DELAY = "1 second";
 
 export type NosCinemasWatch = {
   // Session dates to keep, formatted as YYYY-MM-DD. Empty or missing keeps all dates.
@@ -38,36 +29,36 @@ export type NosCinemasWatch = {
   venue?: ReadonlyArray<string>;
 };
 
-const NosCinemasSearchResultsSchema = array(
-  looseObject({
-    title: string(),
-    url: string(),
+const NosCinemasSearchResultsSchema = Schema.Array(
+  Schema.Struct({
+    title: Schema.String,
+    url: Schema.String,
   }),
 );
 
-const NosCinemasSessionSchema = looseObject({
-  description: string(),
-  format: string(),
+const NosCinemasSessionSchema = Schema.Struct({
+  description: Schema.String,
+  format: Schema.String,
   // Formatted as "YYYY-MM-DDZ".
-  operationalDate: string(),
-  time: string(),
-  type: string(),
-  uuid: string(),
+  operationalDate: Schema.String,
+  time: Schema.String,
+  type: Schema.String,
+  uuid: Schema.String,
   // Some sessions come without a version, for example CascaiShopping
   // "infinity vision" sessions of "Vingadores - Doomsday".
-  version: optional(string()),
+  version: Schema.optional(Schema.String),
 });
 
-const NosCinemasMovieSessionsSchema = looseObject({
-  days: optional(
-    array(
-      looseObject({
-        name: string(),
-        theaters: array(
-          looseObject({
-            name: string(),
-            sessions: array(NosCinemasSessionSchema),
-            theaterId: string(),
+const NosCinemasMovieSessionsSchema = Schema.Struct({
+  days: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        theaters: Schema.Array(
+          Schema.Struct({
+            name: Schema.String,
+            sessions: Schema.Array(NosCinemasSessionSchema),
+            theaterId: Schema.String,
           }),
         ),
       }),
@@ -75,8 +66,8 @@ const NosCinemasMovieSessionsSchema = looseObject({
   ),
 });
 
-export type NosCinemasSearchResults = InferOutput<typeof NosCinemasSearchResultsSchema>;
-export type NosCinemasMovieSessions = InferOutput<typeof NosCinemasMovieSessionsSchema>;
+export type NosCinemasSearchResults = typeof NosCinemasSearchResultsSchema.Type;
+export type NosCinemasMovieSessions = typeof NosCinemasMovieSessionsSchema.Type;
 
 export type NosCinemasMovie = {
   aggregateFormatNumber: string;
@@ -279,72 +270,53 @@ ${sections.join("\n")}`;
   return { body, subject };
 }
 
-class NosCinemasRequestError extends Error {
-  readonly status: number;
+export class NosCinemasRequestError extends Schema.TaggedError<
+  NosCinemasRequestError,
+  { readonly brand: unique symbol }
+>()("NosCinemasRequestError", {
+  message: Schema.String,
+  status: Schema.Int,
+  url: Schema.String,
+}) {}
 
-  constructor(url: string, status: number) {
-    super(`NOS Cinemas request failed with ${status}: ${url}`);
-    this.name = "NosCinemasRequestError";
-    this.status = status;
-  }
-}
-
-// Shape of a caught request failure. `name` covers DOMException timeouts and
-// TypeError network failures; `status` is set by NosCinemasRequestError.
-const NosCinemasRequestFailureSchema = looseObject({
-  name: fallback(string(), ""),
-  status: optional(number()),
-});
-
-type NosCinemasRequestFailure = InferOutput<typeof NosCinemasRequestFailureSchema>;
+export type NosCinemasRequestFailure =
+  | Cause.TimeoutError
+  | HttpClientError.HttpClientError
+  | NosCinemasRequestError;
 
 // Timeouts, network failures, and server side errors are transient.
 // Client errors (4xx) and parse failures are not, so they fail immediately.
 export function isRetryableNosCinemasFailure(failure: NosCinemasRequestFailure): boolean {
-  if (failure.status !== undefined) {
-    return failure.status >= 500 || failure.status === 429;
-  }
-  return (
-    failure.name === "TimeoutError" || failure.name === "AbortError" || failure.name === "TypeError"
-  );
-}
-
-export async function retryNosCinemasRequest<T>(
-  request: () => Promise<T>,
-  options: {
-    retryCount?: number;
-    sleep?: (ms: number) => Promise<void>;
-  } = {},
-): Promise<T> {
-  const retryCount = options.retryCount ?? NOS_CINEMAS_REQUEST_RETRY_COUNT;
-  const sleep =
-    options.sleep ??
-    ((ms: number) =>
-      new Promise<void>((resolve) => {
-        setTimeout(resolve, ms);
-      }));
-
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await request();
-    } catch (error) {
-      const failure = safeParse(NosCinemasRequestFailureSchema, error);
-      if (
-        !failure.success ||
-        !isRetryableNosCinemasFailure(failure.output) ||
-        attempt >= retryCount
-      ) {
-        throw error;
-      }
-      await sleep(NOS_CINEMAS_REQUEST_RETRY_BASE_DELAY_MS * 2 ** attempt);
-    }
+  switch (failure._tag) {
+    case "NosCinemasRequestError":
+      return failure.status >= 500 || failure.status === 429;
+    case "TimeoutError":
+      return true;
+    case "HttpClientError":
+      return failure.reason._tag === "TransportError";
   }
 }
 
-const NosCinemasUpstreamServiceErrorSchema = looseObject({
-  errorCode: string(),
-  status: string(),
-});
+export const retryNosCinemasRequest = <A, R>(
+  request: Effect.Effect<A, NosCinemasRequestFailure, R>,
+  options: { retryCount?: number } = {},
+): Effect.Effect<A, NosCinemasRequestFailure, R> =>
+  Effect.retry(request, {
+    schedule: Schedule.exponential(NOS_CINEMAS_REQUEST_RETRY_BASE_DELAY),
+    times: options.retryCount ?? NOS_CINEMAS_REQUEST_RETRY_COUNT,
+    while: isRetryableNosCinemasFailure,
+  });
+
+const NosCinemasUpstreamServiceErrorSchema = Schema.fromJsonString(
+  Schema.Struct({
+    errorCode: Schema.String,
+    status: Schema.String,
+  }),
+);
+
+const decodeNosCinemasUpstreamServiceError = Schema.decodeUnknownOption(
+  NosCinemasUpstreamServiceErrorSchema,
+);
 
 // The sessions endpoint answers 502 with
 // {"status":"NOK","errorCode":"NOK-500","errorMessage":"Upstream service error"}
@@ -353,75 +325,80 @@ export function isNosCinemasUpstreamServiceError(status: number, body: string): 
   if (status !== 502) {
     return false;
   }
-  let json: unknown;
-  try {
-    json = JSON.parse(body);
-  } catch {
-    return false;
-  }
-  const parsed = safeParse(NosCinemasUpstreamServiceErrorSchema, json);
-  return parsed.success && parsed.output.status === "NOK" && parsed.output.errorCode === "NOK-500";
-}
-
-async function fetchNosCinemasResponse(
-  url: string,
-  accept: string,
-  // Returns true for a failed response that the caller handles itself.
-  // Such a response is returned to the caller without a retry.
-  isExpectedFailure: (response: Response) => Promise<boolean> = async () => false,
-): Promise<Response> {
-  return retryNosCinemasRequest(async () => {
-    const response = await fetch(url, {
-      headers: { accept, "user-agent": USERAGENT },
-      signal: AbortSignal.timeout(NOS_CINEMAS_REQUEST_TIMEOUT_MS),
-    });
-    if (!response.ok && !(await isExpectedFailure(response.clone()))) {
-      throw new NosCinemasRequestError(url, response.status);
-    }
-    return response;
+  return Option.match(decodeNosCinemasUpstreamServiceError(body), {
+    onNone: () => false,
+    onSome: (error) => error.status === "NOK" && error.errorCode === "NOK-500",
   });
 }
 
-async function fetchNosCinemasJson<TSchema extends GenericSchema>(
-  url: string,
-  schema: TSchema,
-): Promise<InferOutput<TSchema>> {
-  const response = await fetchNosCinemasResponse(url, "application/json");
-  return parseValibot(schema, JSON.parse(decodeNosCinemasBody(await response.arrayBuffer())));
-}
+const isOk = (status: number) => status >= 200 && status < 300;
 
-async function fetchNosCinemasMovieSessions(
+// Returns the status and body bytes. A failed response is retried or fails,
+// unless `isExpectedFailure` accepts it; the caller then handles it itself.
+const fetchNosCinemasResponse = Effect.fn("nosCinemas.fetch")(function* (
+  url: string,
+  accept: string,
+  isExpectedFailure: (status: number, body: string) => boolean = () => false,
+) {
+  return yield* retryNosCinemasRequest(
+    Effect.gen(function* () {
+      const response = yield* HttpClient.get(url, {
+        headers: { accept, "user-agent": USERAGENT },
+      });
+      const body = yield* response.arrayBuffer;
+      const { status } = response;
+      if (!isOk(status) && !isExpectedFailure(status, new TextDecoder().decode(body))) {
+        return yield* new NosCinemasRequestError({
+          message: `NOS Cinemas request failed with ${status}: ${url}`,
+          status,
+          url,
+        });
+      }
+      return { body, status };
+    }).pipe(Effect.timeout(NOS_CINEMAS_REQUEST_TIMEOUT)),
+  );
+});
+
+const fetchNosCinemasJson = <S extends Schema.Top>(url: string, schema: S) =>
+  Effect.flatMap(fetchNosCinemasResponse(url, "application/json"), ({ body }) =>
+    Schema.decodeEffect(Schema.fromJsonString(schema))(decodeNosCinemasBody(body)),
+  );
+
+const NosCinemasMovieSessionsJson = Schema.fromJsonString(NosCinemasMovieSessionsSchema);
+
+const fetchNosCinemasMovieSessions = Effect.fn("nosCinemas.fetchMovieSessions")(function* (
   aggregateFormatNumber: string,
-): Promise<NosCinemasMovieSessions> {
-  const response = await fetchNosCinemasResponse(
+) {
+  const { body, status } = yield* fetchNosCinemasResponse(
     getNosCinemasMovieSessionsUrl(aggregateFormatNumber),
     "application/json",
-    async (failed) => isNosCinemasUpstreamServiceError(failed.status, await failed.text()),
+    isNosCinemasUpstreamServiceError,
   );
-  if (!response.ok) {
-    return { days: [] };
+  if (!isOk(status)) {
+    const noSessions: NosCinemasMovieSessions = { days: [] };
+    return noSessions;
   }
-  return parseNosCinemasMovieSessions(decodeNosCinemasBody(await response.arrayBuffer()));
-}
+  return yield* Schema.decodeEffect(NosCinemasMovieSessionsJson)(decodeNosCinemasBody(body));
+});
 
 export function parseNosCinemasMovieSessions(body: string): NosCinemasMovieSessions {
-  return parseValibot(NosCinemasMovieSessionsSchema, JSON.parse(body));
+  return Schema.decodeSync(NosCinemasMovieSessionsJson)(body);
 }
 
-async function fetchNosCinemasHtml(url: string): Promise<string> {
-  const response = await fetchNosCinemasResponse(url, "text/html");
-  return response.text();
-}
+const fetchNosCinemasHtml = (url: string) =>
+  Effect.map(fetchNosCinemasResponse(url, "text/html"), ({ body }) =>
+    new TextDecoder().decode(body),
+  );
 
 // Several search results (2D, IMAX, 4DX, ...) usually share one aggregate id,
 // so the returned list is deduplicated by aggregateFormatNumber and keeps the
 // shortest title for each id, which is the plain movie name without a format suffix.
-async function searchNosCinemas(keyword: string): Promise<Array<{ title: string; url: string }>> {
+const searchNosCinemas = Effect.fn("nosCinemas.search")(function* (keyword: string) {
   const results: Array<{ title: string; url: string }> = [];
 
   for (let page = 0; page < NOS_CINEMAS_SEARCH_MAX_PAGES; page++) {
     const pageResults = parseNosCinemasSearchResults(
-      await fetchNosCinemasJson(
+      yield* fetchNosCinemasJson(
         getNosCinemasSearchUrl(keyword, page * NOS_CINEMAS_SEARCH_PAGE_SIZE),
         NosCinemasSearchResultsSchema,
       ),
@@ -433,14 +410,14 @@ async function searchNosCinemas(keyword: string): Promise<Array<{ title: string;
   }
 
   return results;
-}
+});
 
-export async function findNosCinemasMovies(keyword: string): Promise<Array<NosCinemasMovie>> {
-  const results = await searchNosCinemas(keyword);
+export const findNosCinemasMovies = Effect.fn("nosCinemas.findMovies")(function* (keyword: string) {
+  const results = yield* searchNosCinemas(keyword);
   const movies = new Map<string, NosCinemasMovie>();
 
   for (const result of results) {
-    const html = await fetchNosCinemasHtml(result.url);
+    const html = yield* fetchNosCinemasHtml(result.url);
     for (const aggregateFormatNumber of extractNosCinemasAggregateFormatNumbers(html)) {
       const existing = movies.get(aggregateFormatNumber);
       if (!existing || result.title.length < existing.title.length) {
@@ -454,17 +431,17 @@ export async function findNosCinemasMovies(keyword: string): Promise<Array<NosCi
   }
 
   return [...movies.values()];
-}
+});
 
-export async function findNosCinemasMatches(
+export const findNosCinemasMatches = Effect.fn("nosCinemas.findMatches")(function* (
   watch: NosCinemasWatch,
-): Promise<Array<NosCinemasMatch>> {
-  const movies = await findNosCinemasMovies(watch.keyword);
+) {
+  const movies = yield* findNosCinemasMovies(watch.keyword);
   const matches: Array<NosCinemasMatch> = [];
 
   for (const movie of movies) {
     const sessions = filterNosCinemasSessions(
-      await fetchNosCinemasMovieSessions(movie.aggregateFormatNumber),
+      yield* fetchNosCinemasMovieSessions(movie.aggregateFormatNumber),
       watch,
     );
     if (sessions.length > 0) {
@@ -473,26 +450,28 @@ export async function findNosCinemasMatches(
   }
 
   return matches;
-}
+});
 
-async function notifyNosCinemasWatch(
-  env: Env,
+const notifyNosCinemasWatch = Effect.fn("nosCinemas.notifyWatch")(function* (
   watch: NosCinemasWatch,
-): Promise<NosCinemasWatchResult> {
-  const matches = await findNosCinemasMatches(watch);
+) {
+  const matches = yield* findNosCinemasMatches(watch);
   if (matches.length === 0) {
-    return { matches, sent: false, watch };
+    const result: NosCinemasWatchResult = { matches, sent: false, watch };
+    return result;
   }
 
   const { body, subject } = buildNosCinemasEmail(watch, matches);
-  const sent = await idempotentSendEmail(env, {
+  const mailer = yield* Mailer;
+  const sent = yield* mailer.sendIdempotent({
     body,
-    idempotencyKey: await getNosCinemasIdempotencyKey(watch, matches),
+    idempotencyKey: yield* Effect.promise(() => getNosCinemasIdempotencyKey(watch, matches)),
     subject,
     to: NOTIFICATION_EMAIL,
   });
-  return { matches, sent, watch };
-}
+  const result: NosCinemasWatchResult = { matches, sent, watch };
+  return result;
+});
 
 export type NosCinemasWatchResult = {
   matches: Array<NosCinemasMatch>;
@@ -500,32 +479,34 @@ export type NosCinemasWatchResult = {
   watch: NosCinemasWatch;
 };
 
-// Every watch runs even when an earlier one fails. Failures are rethrown
+// Every watch runs even when an earlier one fails. Failures are reported
 // together at the end so the run fails and Sentry reports every failure.
-export async function sendNosCinemasSessionsByEmail(
-  env: Env,
-  watches: ReadonlyArray<NosCinemasWatch> = NOS_CINEMAS_WATCHES,
-): Promise<Array<NosCinemasWatchResult>> {
-  const results: Array<NosCinemasWatchResult> = [];
-  const errors: Array<Error> = [];
+export const sendNosCinemasSessionsForWatches = Effect.fn("nosCinemas.sendMovieSessionsByEmail")(
+  function* (watches: ReadonlyArray<NosCinemasWatch>) {
+    const results: Array<NosCinemasWatchResult> = [];
+    const errors: Array<Error> = [];
 
-  for (const watch of watches) {
-    try {
-      results.push(await notifyNosCinemasWatch(env, watch));
-    } catch (error) {
-      errors.push(new Error(`NOS Cinemas watch "${watch.keyword}" failed`, { cause: error }));
+    for (const watch of watches) {
+      const exit = yield* Effect.exit(notifyNosCinemasWatch(watch));
+      if (Exit.isSuccess(exit)) {
+        results.push(exit.value);
+      } else {
+        errors.push(
+          new Error(`NOS Cinemas watch "${watch.keyword}" failed`, {
+            cause: Cause.squash(exit.cause),
+          }),
+        );
+      }
     }
-  }
 
-  if (errors.length > 0) {
-    throw new AggregateError(errors, `${errors.length} NOS Cinemas watch(es) failed`);
-  }
+    if (errors.length > 0) {
+      return yield* Effect.fail(
+        new AggregateError(errors, `${errors.length} NOS Cinemas watch(es) failed`),
+      );
+    }
 
-  return results;
-}
+    return results;
+  },
+);
 
-export function addNosCinemasEndpoints(app: Hono<{ Bindings: Env }>): void {
-  app.get("/nosCinemas.sendMovieSessionsByEmail", async (ctx) => {
-    return ctx.json(await sendNosCinemasSessionsByEmail(ctx.env));
-  });
-}
+export const sendNosCinemasSessionsByEmail = sendNosCinemasSessionsForWatches(NOS_CINEMAS_WATCHES);

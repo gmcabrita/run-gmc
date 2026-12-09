@@ -1,12 +1,14 @@
-import { describe, expect, it } from "vitest";
-import { parse, scrape } from "./pressGazetteLatest";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeTestLayer, runTest } from "../../testing";
+import { PressGazetteError, get, parse } from "./pressGazetteLatest";
 import html from "./__fixtures__/press-gazette-latest.html";
 
 const BASE_URL = "https://pressgazette.co.uk/all-articles/";
-const relayEnv = {
+const relayLayer = makeTestLayer({
   HTTP_RELAY_TOKEN: "relay-token",
   HTTP_RELAY_URL: "https://relay.example.com/fetch",
-};
+});
 
 function createResponse(): Response {
   return new Response(html, {
@@ -14,11 +16,13 @@ function createResponse(): Response {
   });
 }
 
-const failedFetcher: typeof fetch = async () => new Response(null, { status: 503 });
-
 describe("pressGazetteLatest scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("parses the latest article catalogue", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result).toMatchObject({
       description: "The last 100 articles published on Press Gazette",
@@ -46,14 +50,11 @@ describe("pressGazetteLatest scraper", () => {
   });
 
   it("requests the all-articles page", async () => {
-    const requests: Array<Request> = [];
-    const fetchFn: typeof fetch = async (input, init) => {
-      requests.push(new Request(input, init));
-      return createResponse();
-    };
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(createResponse());
 
-    const result = await scrape(relayEnv, fetchFn);
+    const result = await runTest(get, relayLayer);
 
+    const requests = fetchSpy.mock.calls.map(([input, init]) => new Request(input, init));
     expect(requests).toHaveLength(1);
     expect(requests[0]?.url).toBe(`https://relay.example.com/fetch/${BASE_URL}?output=1`);
     expect(requests[0]?.headers.get("authorization")).toBe("Bearer relay-token");
@@ -63,8 +64,11 @@ describe("pressGazetteLatest scraper", () => {
   });
 
   it("reports failed requests", async () => {
-    await expect(scrape(relayEnv, failedFetcher)).rejects.toThrow(
-      "Press Gazette request failed: 503",
-    );
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 503 }));
+
+    const error = await runTest(Effect.flip(get), relayLayer);
+
+    expect(error).toBeInstanceOf(PressGazetteError);
+    expect(error.message).toBe("Press Gazette request failed: 503");
   });
 });

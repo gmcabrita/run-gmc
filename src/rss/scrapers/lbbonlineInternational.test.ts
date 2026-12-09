@@ -3,8 +3,8 @@ import { parse } from "./lbbonlineInternational";
 import json from "./__fixtures__/lbbonline-international.json";
 
 describe("lbbonlineInternational json parser", () => {
-  it("parses posts from JSON", async () => {
-    const result = await parse(json);
+  it("parses posts from JSON", () => {
+    const result = parse(json);
 
     expect(result.id).toBe("https://lbbonline.com/news?edition=international");
     expect(result.link).toBe("https://lbbonline.com/news?edition=international");
@@ -30,23 +30,23 @@ describe("lbbonlineInternational json parser", () => {
     expect(firstEntry.datetime).toEqual(new Date("2026-10-05T18:10:00.000Z"));
   });
 
-  it("handles posts without images", async () => {
-    const result = await parse(json);
+  it("handles posts without images", () => {
+    const result = parse(json);
 
     const entryWithoutImage = result.entries.find((e) => e.id === "154706");
     expect(entryWithoutImage).toBeDefined();
     expect(entryWithoutImage?.imageURL).toBeUndefined();
   });
 
-  it("filters out future posts", async () => {
-    const result = await parse(json);
+  it("filters out future posts", () => {
+    const result = parse(json);
 
     const futureEntry = result.entries.find((e) => e.id === "999999");
     expect(futureEntry).toBeUndefined();
   });
 
-  it("extracts all required fields from entries", async () => {
-    const result = await parse(json);
+  it("extracts all required fields from entries", () => {
+    const result = parse(json);
 
     for (const entry of result.entries) {
       expect(entry.id).toBeTruthy();

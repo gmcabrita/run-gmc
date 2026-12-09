@@ -1,7 +1,7 @@
+import { Effect, Option, Schema } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { array, looseObject, nullish, optional, record, safeParse, string } from "valibot";
 
 const BASE_URL = "https://medeiafilmes.com/cinemas/cinema-medeia-nimas";
 const UPLOADS_BASE = "https://medeiafilmes.com/uploads/library/";
@@ -15,38 +15,45 @@ const PT_WEEKDAYS = [
   "sábado",
 ];
 
-const NimasFilmSchema = looseObject({
-  cycle_title: nullish(string()),
-  film_age_rating: nullish(string()),
-  film_director: nullish(string()),
-  film_genre: nullish(string()),
-  film_image: nullish(string()),
-  film_length: nullish(string()),
-  film_title: string(),
-  film_uri_title: string(),
+const NullishString = Schema.optional(Schema.NullOr(Schema.String));
+
+const NimasFilmSchema = Schema.Struct({
+  cycle_title: NullishString,
+  film_age_rating: NullishString,
+  film_director: NullishString,
+  film_genre: NullishString,
+  film_image: NullishString,
+  film_length: NullishString,
+  film_title: Schema.String,
+  film_uri_title: Schema.String,
 });
 
-const NimasSessionSchema = looseObject({
-  films: array(NimasFilmSchema),
-  time: string(),
+const NimasSessionSchema = Schema.Struct({
+  films: Schema.Array(NimasFilmSchema),
+  time: Schema.String,
 });
 
-const NimasTheaterSchema = looseObject({
-  programme: record(string(), looseObject({ sessions: record(string(), NimasSessionSchema) })),
+const NimasTheaterSchema = Schema.Struct({
+  programme: Schema.Record(
+    Schema.String,
+    Schema.Struct({ sessions: Schema.Record(Schema.String, NimasSessionSchema) }),
+  ),
 });
 
-const NimasDataSchema = looseObject({
-  theater: optional(NimasTheaterSchema),
-  theatre: optional(NimasTheaterSchema),
-});
+const NimasDataSchema = Schema.fromJsonString(
+  Schema.Struct({
+    theater: Schema.optional(NimasTheaterSchema),
+    theatre: Schema.optional(NimasTheaterSchema),
+  }),
+);
+
+const decodeNimasData = Schema.decodeUnknownOption(NimasDataSchema);
 
 function parseProgramme(json: string) {
-  const result = safeParse(NimasDataSchema, JSON.parse(json));
-  if (!result.success) {
-    return undefined;
-  }
-
-  return result.output.theater?.programme || result.output.theatre?.programme;
+  return Option.match(decodeNimasData(json), {
+    onNone: () => undefined,
+    onSome: (data) => data.theater?.programme || data.theatre?.programme,
+  });
 }
 
 function getPTWeekday(date: Date): string {
@@ -127,13 +134,4 @@ export function parse(html: string): RSSData {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(BASE_URL, {
-    headers: {
-      "user-agent": USERAGENT,
-    },
-  });
-
-  const html = await response.text();
-  return parse(html);
-}
+export const get = Effect.map(getText(BASE_URL, { headers: { "user-agent": USERAGENT } }), parse);

@@ -1,8 +1,7 @@
+import { Effect, Schema } from "effect";
+import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { consume, decodeHtmlEntities, WHATSAPP_USER_AGENT } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { createProxiedFetch } from "../../proxiedFetch";
-import type { ProxiedFetchEnv } from "../../proxiedFetch";
 
 const SITE_ORIGIN = "https://www.campaignlive.co.uk";
 const SECTION_URLS = [`${SITE_ORIGIN}/news`];
@@ -11,8 +10,8 @@ const SECTION_URLS = [`${SITE_ORIGIN}/news`];
 // its browser TLS fingerprint. Azure WAF challenges browser User-Agents from
 // the relay, but lets the WhatsApp link preview client through.
 const REQUEST_HEADERS = {
-  Accept: "text/html",
-  "User-Agent": WHATSAPP_USER_AGENT,
+  accept: "text/html",
+  "user-agent": WHATSAPP_USER_AGENT,
 };
 const MONTHS = [
   "january",
@@ -119,7 +118,7 @@ function appendToLatestEntry(
 
 // Returns the article cards of one section page. Cards without an <h3> title,
 // such as the "most read" list, are skipped.
-export async function parseSection(response: Response): Promise<Array<RSSEntry>> {
+export async function parseSection(html: string): Promise<Array<RSSEntry>> {
   const draftEntries: Array<CampaignLiveDraftEntry> = [];
   const rewriter = new HTMLRewriter()
     .on(".contentList__item", {
@@ -154,7 +153,7 @@ export async function parseSection(response: Response): Promise<Array<RSSEntry>>
       },
     });
 
-  const body = rewriter.transform(response).body;
+  const body = rewriter.transform(new Response(html)).body;
   if (!body) {
     throw new Error("Missing Campaign response body");
   }
@@ -184,29 +183,35 @@ export function mergeEntries(sections: Array<Array<RSSEntry>>): Array<RSSEntry> 
   return [...entries.values()];
 }
 
-async function scrapeSection(fetchFn: typeof fetch, url: string): Promise<Array<RSSEntry>> {
-  const response = await fetchFn(url, { headers: REQUEST_HEADERS });
+export class CampaignLiveError extends Schema.TaggedError<
+  CampaignLiveError,
+  { readonly brand: unique symbol }
+>()("CampaignLiveError", { message: Schema.String }) {}
 
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Campaign request failed for ${url}: ${response.status}`);
+const scrapeSection = Effect.fn("campaignLive.scrapeSection")(function* (url: string) {
+  const relay = yield* RelayHttpClient;
+  const response = yield* relay.get(url, { headers: REQUEST_HEADERS });
+
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new CampaignLiveError({
+      message: `Campaign request failed for ${url}: ${response.status}`,
+    });
   }
 
-  const entries = await parseSection(response);
+  const html = yield* response.text;
+  const entries = yield* Effect.promise(() => parseSection(html));
   // An empty section means the page layout changed or the relay returned an error page.
   if (entries.length === 0) {
-    throw new Error(`Campaign section has no articles: ${url}`);
+    return yield* new CampaignLiveError({ message: `Campaign section has no articles: ${url}` });
   }
 
   return entries;
-}
+});
 
-export async function scrape(
-  env: ProxiedFetchEnv,
-  fetchFn: typeof fetch = fetch,
-): Promise<RSSData> {
-  const proxiedFetch = createProxiedFetch(env, fetchFn);
-  const sections = await Promise.all(SECTION_URLS.map((url) => scrapeSection(proxiedFetch, url)));
+export const get = Effect.gen(function* () {
+  const sections = yield* Effect.forEach(SECTION_URLS, scrapeSection, {
+    concurrency: "unbounded",
+  });
 
   return {
     description: "News from Campaign UK",
@@ -215,9 +220,5 @@ export async function scrape(
     language: "en",
     link: SITE_ORIGIN,
     title: "Campaign UK",
-  };
-}
-
-export async function get(ctx: ScraperContext): Promise<RSSData> {
-  return scrape(ctx.env);
-}
+  } satisfies RSSData;
+});

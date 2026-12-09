@@ -1,8 +1,9 @@
 import { captureException } from "@sentry/cloudflare";
+import { Cause, Effect, Exit, Schema } from "effect";
 import PostalMime from "postal-mime";
-import { sendEmail } from "@email";
-import { escapeHtml } from "../rss/scrapers";
-import { InvoiceNotReadError, simulateInvoice } from "./simulator";
+import { Mailer } from "@email";
+import { escapeHtml } from "@rss/render";
+import { InvoiceNotReadError, InvoiceSimulatorError, simulateInvoice } from "./simulator";
 import type { InvoicePeriod, InvoiceSimulation, SimulateInvoice } from "./simulator";
 
 export const INVOICE_EMAIL_ADDRESS = "eletricidade@run.gmcabrita.com";
@@ -37,9 +38,12 @@ function pdfAttachment(filename: string, content: Uint8Array): EmailAttachment {
   return { content, disposition: "attachment", filename, type: "application/pdf" };
 }
 
-async function sendSimulationEmail(env: Env, simulation: InvoiceSimulation): Promise<void> {
+const sendSimulationEmail = Effect.fn("tiagofelicia.sendSimulationEmail")(function* (
+  simulation: InvoiceSimulation,
+) {
+  const mailer = yield* Mailer;
   const period = formatPeriod(simulation.period);
-  await sendEmail(env, {
+  yield* mailer.send({
     attachments: [
       pdfAttachment(`simulacao-eletricidade-${simulation.period.end}.pdf`, simulation.reportPdf),
     ],
@@ -49,7 +53,7 @@ async function sendSimulationEmail(env: Env, simulation: InvoiceSimulation): Pro
     subject: `Simulação de eletricidade: ${period}`,
     to: NOTIFICATION_EMAIL,
   });
-}
+});
 
 // Gmail auto-forwarding sends from `user+caf_=...@gmail.com`.
 function normalizeSender(address: string): string {
@@ -57,14 +61,20 @@ function normalizeSender(address: string): string {
   return `${localPart.split("+")[0]}@${domain}`;
 }
 
-async function readInvoiceFiles(raw: ReadableStream): Promise<{
-  files: Array<InvoiceFile>;
-  subject: string;
-  text: string;
-}> {
-  const email = await PostalMime.parse(raw);
+export class InvoiceEmailError extends Schema.TaggedError<
+  InvoiceEmailError,
+  { readonly brand: unique symbol }
+>()("InvoiceEmailError", { cause: Schema.Defect() }) {}
+
+const readInvoiceFiles = Effect.fn("tiagofelicia.readInvoiceFiles")(function* (
+  raw: ReadableStream,
+) {
+  const email = yield* Effect.tryPromise({
+    catch: (cause) => new InvoiceEmailError({ cause }),
+    try: () => PostalMime.parse(raw),
+  });
   const files = email.attachments
-    .map((attachment) => ({
+    .map((attachment): InvoiceFile => ({
       content:
         typeof attachment.content === "string"
           ? new TextEncoder().encode(attachment.content)
@@ -73,26 +83,31 @@ async function readInvoiceFiles(raw: ReadableStream): Promise<{
     }))
     .filter((file) => isPdf(file.content) && file.content.byteLength <= MAX_INVOICE_BYTES);
   return { files, subject: email.subject ?? "", text: email.text ?? "" };
-}
+});
 
 function retryInstructions(): string {
   return `<p>Para tentar de novo, reencaminhe este email para ${INVOICE_EMAIL_ADDRESS}.</p>`;
+}
+
+// The simulator's own error is the useful part of the failure email.
+function describeSimulationFailure(error: unknown): string {
+  return String(error instanceof InvoiceSimulatorError ? error.cause : error);
 }
 
 // Every outcome ends in an email to NOTIFICATION_EMAIL, so a forwarded invoice
 // never disappears silently. Unexpected failures (the simulator site changed,
 // Browser Rendering is down, ...) also go to Sentry and carry the invoice PDF,
 // so forwarding the failure email retries.
-export async function handleInvoiceEmail(
-  env: Env,
-  message: { from: string; raw: ReadableStream },
-  simulate: SimulateInvoice = (pdf) => simulateInvoice(env.BROWSER, pdf),
-): Promise<void> {
-  const { files, subject, text } = await readInvoiceFiles(message.raw);
+export const handleInvoiceEmail = Effect.fn("tiagofelicia.handleInvoiceEmail")(function* (
+  message: Pick<ForwardableEmailMessage, "from" | "raw">,
+  simulate: SimulateInvoice = simulateInvoice,
+) {
+  const mailer = yield* Mailer;
+  const { files, subject, text } = yield* readInvoiceFiles(message.raw);
 
   if (!ALLOWED_SENDERS.has(normalizeSender(message.from))) {
     // Shows one-off messages such as Gmail's forwarding confirmation code.
-    await sendEmail(env, {
+    yield* mailer.send({
       body: `<p>De: ${escapeHtml(message.from)}</p><pre>${linkifyEscapedText(escapeHtml(text))}</pre>`,
       subject: `Email ignorado em ${INVOICE_EMAIL_ADDRESS}: ${subject}`,
       to: NOTIFICATION_EMAIL,
@@ -101,7 +116,7 @@ export async function handleInvoiceEmail(
   }
 
   if (files.length === 0) {
-    await sendEmail(env, {
+    yield* mailer.send({
       body: `<p>O email «${escapeHtml(subject)}» não tem nenhum PDF até 10 MB.</p>`,
       subject: `Fatura sem PDF: ${subject}`,
       to: NOTIFICATION_EMAIL,
@@ -111,31 +126,32 @@ export async function handleInvoiceEmail(
 
   const notRead: Array<string> = [];
   for (const file of files) {
-    try {
-      await sendSimulationEmail(env, await simulate(file.content));
-      return;
-    } catch (error) {
-      if (error instanceof InvoiceNotReadError) {
-        notRead.push(`${file.filename}: ${error.message}`);
-        continue;
-      }
-      captureException(error);
-      await sendEmail(env, {
-        attachments: [pdfAttachment(file.filename, file.content)],
-        body: `<p>A simulação da fatura «${escapeHtml(subject)}» falhou:</p>
-<pre>${escapeHtml(String(error))}</pre>
-${retryInstructions()}`,
-        subject: `Simulação de eletricidade falhou: ${subject}`,
-        to: NOTIFICATION_EMAIL,
-      });
+    const exit = yield* Effect.exit(simulate(file.content));
+    if (Exit.isSuccess(exit)) {
+      yield* sendSimulationEmail(exit.value);
       return;
     }
+    const error = Cause.squash(exit.cause);
+    if (error instanceof InvoiceNotReadError) {
+      notRead.push(`${file.filename}: ${error.message}`);
+      continue;
+    }
+    yield* Effect.sync(() => captureException(error));
+    yield* mailer.send({
+      attachments: [pdfAttachment(file.filename, file.content)],
+      body: `<p>A simulação da fatura «${escapeHtml(subject)}» falhou:</p>
+<pre>${escapeHtml(describeSimulationFailure(error))}</pre>
+${retryInstructions()}`,
+      subject: `Simulação de eletricidade falhou: ${subject}`,
+      to: NOTIFICATION_EMAIL,
+    });
+    return;
   }
 
-  await sendEmail(env, {
+  yield* mailer.send({
     body: `<p>O simulador não conseguiu ler nenhum PDF do email «${escapeHtml(subject)}»:</p>
 <ul>${notRead.map((reason) => `<li>${escapeHtml(reason)}</li>`).join("")}</ul>`,
     subject: `Fatura não lida: ${subject}`,
     to: NOTIFICATION_EMAIL,
   });
-}
+});

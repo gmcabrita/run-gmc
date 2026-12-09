@@ -4,11 +4,7 @@ import html from "./__fixtures__/cinecartaz.html";
 
 describe("cinecartaz scraper", () => {
   it("parses passatempos from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://cinecartaz.publico.pt/passatempos");
     expect(result.link).toBe("https://cinecartaz.publico.pt/passatempos");
@@ -25,11 +21,7 @@ describe("cinecartaz scraper", () => {
   });
 
   it("extracts all entries from the page", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     // Verify each entry has required fields
     for (const entry of result.entries) {

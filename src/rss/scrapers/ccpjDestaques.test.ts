@@ -4,11 +4,7 @@ import html from "./__fixtures__/ccpj.html";
 
 describe("ccpjDestaques scraper", () => {
   it("parses Destaques from homepage HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.ccpj.pt");
     expect(result.link).toBe("https://www.ccpj.pt");
@@ -31,11 +27,7 @@ describe("ccpjDestaques scraper", () => {
   });
 
   it("ignores non-Destaques links on the page", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     for (const entry of result.entries) {
       expect(entry.link).toContain("https://www.ccpj.pt/pt/informacao/");

@@ -1,18 +1,7 @@
+import { Effect, Option, Schema } from "effect";
+import { HttpClient } from "effect/http";
 import { USERAGENT } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import {
-  array,
-  boolean,
-  fallback,
-  looseObject,
-  nullish,
-  number,
-  safeParse,
-  string,
-  unknown,
-} from "valibot";
-import type { InferOutput } from "valibot";
 
 const SITE_ORIGIN = "https://www.dn.pt";
 const BASE_URL = `${SITE_ORIGIN}/media-geral`;
@@ -20,15 +9,25 @@ const ASSET_ORIGIN = "https://media.assettype.com";
 const API_URL =
   "https://www.dn.pt/api/v1/collections/media-geral?item-type=story&offset=0&limit=20";
 
-const OptionalTextSchema = fallback(nullish(string()), undefined);
-const OptionalTimestampSchema = fallback(nullish(number()), undefined);
-const DnStorySchema = looseObject({
+class DnMediaError extends Schema.TaggedError<DnMediaError, { readonly brand: unique symbol }>()(
+  "DnMediaError",
+  { message: Schema.String },
+) {}
+
+const ignoreInvalid = <S extends Schema.Top>(schema: S) =>
+  Schema.optional(Schema.NullOr(schema)).pipe(
+    Schema.catchDecoding(() => Effect.succeedSome(undefined)),
+  );
+
+const OptionalTextSchema = ignoreInvalid(Schema.String);
+const OptionalTimestampSchema = ignoreInvalid(Schema.Finite);
+const DnStorySchema = Schema.Struct({
   "first-published-at": OptionalTimestampSchema,
   headline: OptionalTextSchema,
   "hero-image-s3-key": OptionalTextSchema,
   id: OptionalTextSchema,
   // Invalid embargo values reject the story so restricted content fails closed.
-  "is-embargoed": nullish(boolean()),
+  "is-embargoed": Schema.optional(Schema.NullOr(Schema.Boolean)),
   "published-at": OptionalTimestampSchema,
   slug: OptionalTextSchema,
   subheadline: OptionalTextSchema,
@@ -36,16 +35,20 @@ const DnStorySchema = looseObject({
   "updated-at": OptionalTimestampSchema,
   url: OptionalTextSchema,
 });
-const DnCollectionItemSchema = looseObject({
+const DnCollectionItemSchema = Schema.Struct({
   id: OptionalTextSchema,
-  story: unknown(),
+  story: Schema.Unknown,
 });
-const DnApiPayloadSchema = looseObject({
-  items: array(unknown()),
+const DnApiPayloadSchema = Schema.Struct({
+  items: Schema.Array(Schema.Unknown),
 });
 
-export type DnApiPayload = InferOutput<typeof DnApiPayloadSchema>;
-type DnStory = InferOutput<typeof DnStorySchema>;
+const decodeDnStory = Schema.decodeUnknownOption(DnStorySchema);
+const decodeDnCollectionItem = Schema.decodeUnknownOption(DnCollectionItemSchema);
+const decodeDnApiPayload = Schema.decodeUnknownOption(DnApiPayloadSchema);
+
+export type DnApiPayload = typeof DnApiPayloadSchema.Type;
+type DnStory = typeof DnStorySchema.Type;
 
 const EMPTY_DN_PAYLOAD = { items: [] } satisfies DnApiPayload;
 
@@ -112,18 +115,14 @@ function parseStory(story: DnStory, collectionItemId?: string | null): RSSEntry 
 
 export function parse(payload: DnApiPayload): RSSData {
   const entries = payload.items.flatMap((item) => {
-    const itemResult = safeParse(DnCollectionItemSchema, item);
-    if (!itemResult.success) {
-      return [];
-    }
-
-    const storyResult = safeParse(DnStorySchema, itemResult.output.story);
-    if (!storyResult.success) {
-      return [];
-    }
-
-    const entry = parseStory(storyResult.output, itemResult.output.id);
-    return entry ? [entry] : [];
+    const entry = decodeDnCollectionItem(item).pipe(
+      Option.flatMap((collectionItem) =>
+        decodeDnStory(collectionItem.story).pipe(
+          Option.flatMapNullishOr((story) => parseStory(story, collectionItem.id)),
+        ),
+      ),
+    );
+    return Option.toArray(entry);
   });
 
   return {
@@ -136,23 +135,19 @@ export function parse(payload: DnApiPayload): RSSData {
   };
 }
 
-export async function scrapeMediaApi(fetchFn: typeof fetch): Promise<RSSData> {
-  const response = await fetchFn(API_URL, {
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.get(API_URL, {
     headers: {
       accept: "application/json, text/plain, */*",
-      Referer: BASE_URL,
+      referer: BASE_URL,
       "user-agent": USERAGENT,
     },
   });
 
-  if (!response.ok) {
-    throw new Error(`DN media request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new DnMediaError({ message: `DN media request failed: ${response.status}` });
   }
 
-  const payloadResult = safeParse(DnApiPayloadSchema, await response.json());
-  return parse(payloadResult.success ? payloadResult.output : EMPTY_DN_PAYLOAD);
-}
-
-export async function get(_ctx: ScraperContext, fetchFn: typeof fetch = fetch): Promise<RSSData> {
-  return scrapeMediaApi(fetchFn);
-}
+  const payload = decodeDnApiPayload(yield* response.json);
+  return parse(Option.getOrElse(payload, () => EMPTY_DN_PAYLOAD));
+});

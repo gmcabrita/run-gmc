@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { parse } from "./epicFreeMobileGames";
 
 describe("epicFreeMobileGames JSON parser", () => {
-  it("parses the string categories returned by the Epic API", async () => {
-    const result = await parse(
+  it("parses the string categories returned by the Epic API", () => {
+    const result = parse(
       {
         data: [
           {

@@ -2,15 +2,9 @@ import { describe, expect, it } from "vitest";
 import { parse } from "./dansvetlovArticles";
 import html from "./__fixtures__/dansvetlov-articles.html";
 
-function createResponse() {
-  return new Response(html, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
-
 describe("dansvetlovArticles scraper", () => {
   it("parses article cards", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.id).toBe("https://dansvetlov.me/articles/");
     expect(result.link).toBe("https://dansvetlov.me/articles/");
@@ -23,7 +17,7 @@ describe("dansvetlovArticles scraper", () => {
   });
 
   it("extracts title, summary, date and image", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.entries[0]).toEqual({
       datetime: new Date("2025-03-14T00:00:00.000Z"),

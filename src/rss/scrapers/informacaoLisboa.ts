@@ -1,29 +1,35 @@
+import { Effect, Schema } from "effect";
+import { HttpClientResponse } from "effect/http";
+import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
-import { createProxiedFetch } from "../../proxiedFetch";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { array, looseObject, nullish, number, parse as parseValibot, string } from "valibot";
-import type { InferOutput } from "valibot";
 
 const BASE_URL = "https://informacao.lisboa.pt";
 const API_URL =
   "https://informacao.lisboa.pt/noticias?extensao=news&ambito=news_filter&pid=6&lang=0&offset=0";
 
-const InformacaoLisboaPayloadSchema = looseObject({
-  registos: array(
-    looseObject({
-      categorias: nullish(array(looseObject({ nome: string() }))),
-      data: string(),
-      hora: string(),
-      noticia: string(),
-      titulo: string(),
-      uid: number(),
-      url: string(),
+class InformacaoLisboaError extends Schema.TaggedError<
+  InformacaoLisboaError,
+  { readonly brand: unique symbol }
+>()("InformacaoLisboaError", { message: Schema.String }) {}
+
+const InformacaoLisboaPayloadSchema = Schema.Struct({
+  registos: Schema.Array(
+    Schema.Struct({
+      categorias: Schema.optional(
+        Schema.NullOr(Schema.Array(Schema.Struct({ nome: Schema.String }))),
+      ),
+      data: Schema.String,
+      hora: Schema.String,
+      noticia: Schema.String,
+      titulo: Schema.String,
+      uid: Schema.Finite,
+      url: Schema.String,
     }),
   ),
 });
 
-type InformacaoLisboaPayload = InferOutput<typeof InformacaoLisboaPayloadSchema>;
+type InformacaoLisboaPayload = typeof InformacaoLisboaPayloadSchema.Type;
 
 function parseDateTimeInformacaoLisboa(dateStr: string): Date {
   const months = new Map([
@@ -44,20 +50,20 @@ function parseDateTimeInformacaoLisboa(dateStr: string): Date {
   const match = dateStr.match(/(\d{1,2})\s+(\w{3})\s+(\d{4}),?\s*(\d{1,2})h(\d{2})/i);
 
   if (!match) {
-    throw new Error(`Invalid date format: ${dateStr}`);
+    throw new InformacaoLisboaError({ message: `Invalid date format: ${dateStr}` });
   }
 
   const [, day, month, year, hour, minute] = match;
   const monthIndex = months.get(month.toLowerCase());
 
   if (monthIndex === undefined) {
-    throw new Error(`Invalid month abbreviation: ${dateStr}`);
+    throw new InformacaoLisboaError({ message: `Invalid month abbreviation: ${dateStr}` });
   }
 
   return new Date(Number(year), monthIndex, Number(day), Number(hour), Number(minute));
 }
 
-export async function parse(json: InformacaoLisboaPayload): Promise<RSSData> {
+export function parse(json: InformacaoLisboaPayload): RSSData {
   const entries: Array<RSSEntry> = json.registos
     .map((item) => {
       const link = `${BASE_URL}/noticias/detalhe/${item.url}`;
@@ -83,13 +89,15 @@ export async function parse(json: InformacaoLisboaPayload): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await createProxiedFetch(_ctx.env)(API_URL, {
-    headers: {
-      accept: "application/json",
-    },
+export const get = Effect.gen(function* () {
+  const relay = yield* RelayHttpClient;
+  const response = yield* relay.get(API_URL, { headers: { accept: "application/json" } });
+  const json = yield* HttpClientResponse.schemaBodyJson(InformacaoLisboaPayloadSchema)(response);
+  return yield* Effect.try({
+    catch: (cause) =>
+      cause instanceof InformacaoLisboaError
+        ? cause
+        : new InformacaoLisboaError({ message: String(cause) }),
+    try: () => parse(json),
   });
-
-  const json = parseValibot(InformacaoLisboaPayloadSchema, await response.json());
-  return parse(json);
-}
+});

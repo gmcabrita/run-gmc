@@ -1,8 +1,7 @@
+import { Effect, Schema } from "effect";
+import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { consume, decodeHtmlEntities } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { createProxiedFetch } from "../../proxiedFetch";
-import type { ProxiedFetchEnv } from "../../proxiedFetch";
 
 const SITE_ORIGIN = "https://pressgazette.co.uk";
 const BASE_URL = `${SITE_ORIGIN}/all-articles/`;
@@ -64,7 +63,7 @@ function appendToLatestEntry(
   }
 }
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const draftEntries: Array<PressGazetteDraftEntry> = [];
   const rewriter = new HTMLRewriter()
     .on(".c-story.c-story--catalogue", {
@@ -98,7 +97,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  const body = rewriter.transform(response).body;
+  const body = rewriter.transform(new Response(html)).body;
   if (!body) {
     throw new Error("Missing Press Gazette response body");
   }
@@ -119,25 +118,26 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function scrape(
-  env: ProxiedFetchEnv,
-  fetchFn: typeof fetch = fetch,
-): Promise<RSSData> {
-  const response = await createProxiedFetch(env, fetchFn)(REQUEST_URL, {
+export class PressGazetteError extends Schema.TaggedError<
+  PressGazetteError,
+  { readonly brand: unique symbol }
+>()("PressGazetteError", { message: Schema.String }) {}
+
+export const get = Effect.gen(function* () {
+  const relay = yield* RelayHttpClient;
+  const response = yield* relay.get(REQUEST_URL, {
     headers: {
       accept: "text/html",
       "user-agent": PRESS_GAZETTE_USER_AGENT,
     },
   });
 
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Press Gazette request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new PressGazetteError({
+      message: `Press Gazette request failed: ${response.status}`,
+    });
   }
 
-  return parse(response);
-}
-
-export async function get(ctx: ScraperContext): Promise<RSSData> {
-  return scrape(ctx.env);
-}
+  const html = yield* response.text;
+  return yield* Effect.promise(() => parse(html));
+}).pipe(Effect.withSpan("pressGazetteLatest.get"));

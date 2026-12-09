@@ -1,27 +1,35 @@
+import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Hono } from "hono";
-import { addScrapedRssEndpoints } from "./scrapers";
-import { addXEndpoints } from "../x";
+import { makeWorker } from "../worker";
 
 const PORTUGUESE_TITLE = "Música, audições e petições";
 const CACHED_RSS = `<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>${PORTUGUESE_TITLE}</title></channel></rss>`;
+const AGENDA_LX_KEY = "agenda-lx-eventos";
+const X_CACHE_KEY = "rss.x:example:public";
 
-function createRssEncodingApp() {
-  const app = new Hono<{ Bindings: Env }>();
-  addScrapedRssEndpoints(app);
-  addXEndpoints(app);
-  return app;
+function request(path: string, init?: RequestInit) {
+  const worker = makeWorker({
+    ...env,
+    PRIVATE_BASIC_AUTH_PASSWORD: "password",
+    PRIVATE_BASIC_AUTH_USERNAME: "test",
+    X_BEARER: "test-bearer",
+    X1_COOKIE: "ct0=test",
+    X2_COOKIE: "ct0=test",
+    X3_COOKIE: "ct0=test",
+  });
+  return worker.fetch(new Request(`https://run.gmcabrita.com${path}`, init));
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
+  await env.RUN_GMC_GENERIC_CACHE_KV.delete(AGENDA_LX_KEY);
+  await env.RUN_GMC_X_CACHE_KV.delete(X_CACHE_KEY);
 });
 
 describe("RSS response encoding", () => {
   it("serves cached AgendaLX XML with an explicit UTF-8 charset", async () => {
-    const response = await createRssEncodingApp().request("/rss.agendaLx", undefined, {
-      RUN_GMC_GENERIC_CACHE_KV: { get: async () => CACHED_RSS },
-    });
+    await env.RUN_GMC_GENERIC_CACHE_KV.put(AGENDA_LX_KEY, CACHED_RSS);
+    const response = await request("/rss.agendaLx");
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("application/rss+xml; charset=utf-8");
     expect(await response.text()).toBe(CACHED_RSS);
@@ -33,15 +41,12 @@ describe("RSS response encoding", () => {
         { id: 1, link: "https://example.com/event", title: { rendered: PORTUGUESE_TITLE } },
       ]),
     );
-    const put = vi.fn<(key: string, value: string) => Promise<void>>(async () => {});
-    const response = await createRssEncodingApp().request("/rss.cacheAgendaLx", undefined, {
-      RUN_GMC_GENERIC_CACHE_KV: { put },
-    });
+    const response = await request("/rss.cacheAgendaLx");
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("application/rss+xml; charset=utf-8");
     const rss = await response.text();
     expect(rss).toContain(PORTUGUESE_TITLE);
-    expect(put).toHaveBeenCalledWith("agenda-lx-eventos", rss);
+    expect(await env.RUN_GMC_GENERIC_CACHE_KV.get(AGENDA_LX_KEY)).toBe(rss);
   });
 
   it.each([true, false])(
@@ -59,25 +64,14 @@ describe("RSS response encoding", () => {
           },
         }),
       );
-      const response = await createRssEncodingApp().request(
-        "/rss.x?userName=example&public=true",
-        { headers: { Authorization: `Basic ${btoa("test:password")}` } },
-        {
-          PRIVATE_BASIC_AUTH_PASSWORD: "password",
-          PRIVATE_BASIC_AUTH_USERNAME: "test",
-          RUN_GMC_X_CACHE_KV: {
-            getWithMetadata: async () =>
-              cached
-                ? { metadata: { expiresAt: Date.now() + 60_000 }, value: CACHED_RSS }
-                : { metadata: null, value: null },
-            put: async () => {},
-          },
-          X_BEARER: "test-bearer",
-          X1_COOKIE: "ct0=test",
-          X2_COOKIE: "ct0=test",
-          X3_COOKIE: "ct0=test",
-        },
-      );
+      if (cached) {
+        await env.RUN_GMC_X_CACHE_KV.put(X_CACHE_KEY, CACHED_RSS, {
+          metadata: { expiresAt: Date.now() + 60_000 },
+        });
+      }
+      const response = await request("/rss.x?userName=example&public=true", {
+        headers: { Authorization: `Basic ${btoa("test:password")}` },
+      });
       expect(response.status).toBe(200);
       expect(response.headers.get("Content-Type")).toBe("application/rss+xml; charset=utf-8");
       const rss = await response.text();

@@ -1,7 +1,9 @@
-import { array, is, parse, string } from "valibot";
-import { sendEmail } from "@email";
-import { escapeHtml } from "../rss/scrapers";
-import { getAuthenticationToken } from "./util";
+import { Effect, Option, Predicate, Schema } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import { Mailer } from "@email";
+import { GenericCacheKv } from "@platform/Kv";
+import { escapeHtml } from "@rss/render";
+import { CoverflexError, getAuthenticationToken } from "./util";
 import { CoverflexDiscountsResponseSchema, CoverflexTranslationsSchema } from "./schemas";
 import type { CoverflexDiscount, CoverflexTranslations } from "./schemas";
 
@@ -43,7 +45,7 @@ function getTranslation(
   field: "description_long" | "description_short" | "name" | "title",
 ): string | undefined {
   const value = translations[`wallet.discounts.${discount.partner_name}.${field}`];
-  return is(string(), value) && value.trim() !== "" ? value : undefined;
+  return Predicate.isString(value) && value.trim() !== "" ? value : undefined;
 }
 
 function textToHtml(text: string): string {
@@ -91,11 +93,11 @@ export function buildCoverflexDiscountsEmail(
   return { body, subject };
 }
 
-async function fetchCoverflexDiscounts(env: Env): Promise<Array<CoverflexDiscount>> {
-  const response = await fetch(COVERFLEX_DISCOUNTS_URL, {
+const fetchCoverflexDiscounts = Effect.gen(function* () {
+  const response = yield* HttpClient.get(COVERFLEX_DISCOUNTS_URL, {
     headers: {
       accept: "application/json, text/plain, */*",
-      authorization: `Bearer ${await getAuthenticationToken(env)}`,
+      authorization: `Bearer ${yield* getAuthenticationToken}`,
       origin: "https://my.coverflex.com",
       referer: "https://my.coverflex.com/",
       "x-coverflex-channel": "web",
@@ -103,54 +105,66 @@ async function fetchCoverflexDiscounts(env: Env): Promise<Array<CoverflexDiscoun
       "x-coverflex-version": "1.869.0",
     },
   });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Coverflex discounts returned ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new CoverflexError({
+      message: `Coverflex discounts returned ${response.status}`,
+    });
   }
-  const { list } = parse(CoverflexDiscountsResponseSchema, await response.json()).discounts;
+  const { list } = (yield* HttpClientResponse.schemaBodyJson(CoverflexDiscountsResponseSchema)(
+    response,
+  )).discounts;
   // An empty list would replace the stored ids and make the next run send every
   // discount again.
   if (list.length === 0) {
-    throw new Error("Coverflex discounts returned an empty list");
+    return yield* new CoverflexError({ message: "Coverflex discounts returned an empty list" });
   }
   return list;
-}
+}).pipe(Effect.withSpan("coverflex.fetchDiscounts"));
 
-async function fetchCoverflexTranslations(): Promise<CoverflexTranslations> {
-  const response = await fetch(COVERFLEX_TRANSLATIONS_URL, {
+const fetchCoverflexTranslations = Effect.gen(function* () {
+  const response = yield* HttpClient.get(COVERFLEX_TRANSLATIONS_URL, {
     headers: {
       accept: "*/*",
       origin: "https://my.coverflex.com",
       referer: "https://my.coverflex.com/",
     },
   });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Coverflex translations returned ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new CoverflexError({
+      message: `Coverflex translations returned ${response.status}`,
+    });
   }
-  return parse(CoverflexTranslationsSchema, await response.json());
-}
+  return yield* HttpClientResponse.schemaBodyJson(CoverflexTranslationsSchema)(response);
+}).pipe(Effect.withSpan("coverflex.fetchTranslations"));
 
-async function getPreviousCoverflexDiscountIds(env: Env): Promise<Array<string> | null> {
-  const stored = await env.RUN_GMC_GENERIC_CACHE_KV.get(COVERFLEX_DISCOUNT_IDS_KV_KEY);
-  return stored === null ? null : parse(array(string()), JSON.parse(stored));
-}
+const StoredDiscountIdsSchema = Schema.fromJsonString(Schema.Array(Schema.String));
 
-export async function sendNewCoverflexDiscountsByEmail(env: Env) {
-  const discounts = await fetchCoverflexDiscounts(env);
-  const previousIds = await getPreviousCoverflexDiscountIds(env);
+const getPreviousCoverflexDiscountIds = Effect.gen(function* () {
+  const kv = yield* GenericCacheKv;
+  const stored = yield* kv.get(COVERFLEX_DISCOUNT_IDS_KV_KEY);
+  if (Option.isNone(stored)) {
+    return null;
+  }
+  return yield* Schema.decodeEffect(StoredDiscountIdsSchema)(stored.value);
+});
+
+export const sendNewCoverflexDiscountsByEmail = Effect.gen(function* () {
+  const discounts = yield* fetchCoverflexDiscounts;
+  const previousIds = yield* getPreviousCoverflexDiscountIds;
   const newDiscounts = findNewCoverflexDiscounts(previousIds, discounts);
 
   if (newDiscounts.length > 0) {
-    const translations = await fetchCoverflexTranslations();
-    await sendEmail(env, {
+    const translations = yield* fetchCoverflexTranslations;
+    const mailer = yield* Mailer;
+    yield* mailer.send({
       ...buildCoverflexDiscountsEmail(newDiscounts, translations, previousIds === null),
       to: NOTIFICATION_EMAIL,
     });
   }
 
   // Store the list after the email, so a failed email is retried on the next run.
-  await env.RUN_GMC_GENERIC_CACHE_KV.put(
+  const kv = yield* GenericCacheKv;
+  yield* kv.put(
     COVERFLEX_DISCOUNT_IDS_KV_KEY,
     JSON.stringify(discounts.map((discount) => discount.id)),
   );
@@ -159,4 +173,4 @@ export async function sendNewCoverflexDiscountsByEmail(env: Env) {
     emailed: newDiscounts.length > 0,
     newDiscounts: newDiscounts.map(({ id, partner_name }) => ({ id, partner_name })),
   };
-}
+}).pipe(Effect.withSpan("coverflex.sendNewDiscountsByEmail"));

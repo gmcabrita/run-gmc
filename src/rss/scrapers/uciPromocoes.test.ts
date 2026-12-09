@@ -1,5 +1,7 @@
-import { describe, it, expect } from "vitest";
-import { parse } from "./uciPromocoes";
+import { Effect } from "effect";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { runTest } from "../../testing";
+import { UciPromocoesError, get, parse } from "./uciPromocoes";
 import json from "./__fixtures__/uci-promocoes.json";
 
 describe("uciPromocoes json parser", () => {
@@ -66,5 +68,56 @@ describe("uciPromocoes json parser", () => {
 
     const entryWithImage = result.entries.find((e) => e.imageURL);
     expect(entryWithImage?.imageURL).toMatch(/^https:\/\/www\.ucicinemas\.pt\//);
+  });
+});
+
+function redirectTo(location: string, setCookie: string) {
+  return new Response(null, { headers: { location, "set-cookie": setCookie }, status: 302 });
+}
+
+describe("uciPromocoes get", () => {
+  const API_URL =
+    "https://www.ucicinemas.pt/api/omnia/v1/pageList?friendly=/promocoes/&properties=promotionImage&properties=header&properties=introText";
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("follows redirects manually and sends the collected cookies", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(redirectTo("/challenge", "bot-check=abc; Path=/; HttpOnly"))
+      .mockResolvedValueOnce(redirectTo(API_URL, "session=xyz; Path=/"))
+      .mockResolvedValueOnce(Response.json(json));
+
+    const result = await runTest(get);
+
+    expect(result.entries.length).toBeGreaterThan(0);
+    const calls = fetchSpy.mock.calls.map(([input, init]) => ({
+      init,
+      request: new Request(input, init),
+    }));
+    expect(calls.map(({ request }) => request.url)).toEqual([
+      API_URL,
+      "https://www.ucicinemas.pt/challenge",
+      API_URL,
+    ]);
+    expect(calls.map(({ init }) => init?.redirect)).toEqual(["manual", "manual", "manual"]);
+    expect(calls.map(({ request }) => request.headers.get("cookie"))).toEqual([
+      null,
+      "bot-check=abc",
+      "bot-check=abc; session=xyz",
+    ]);
+  });
+
+  it("fails after too many redirects", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      redirectTo("/loop", "loop=1; Path=/"),
+    );
+
+    const error = await runTest(Effect.flip(get));
+
+    expect(error).toBeInstanceOf(UciPromocoesError);
+    expect(error.message).toBe(`Too many redirects while fetching ${API_URL}`);
   });
 });

@@ -2,15 +2,9 @@ import { describe, it, expect } from "vitest";
 import { parse } from "./waltDisneyPressReleases";
 import html from "./__fixtures__/disney-press-releases.html";
 
-function createResponse() {
-  return new Response(html, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
-
 describe("waltDisneyPressReleases scraper", () => {
   it("parses live page article cards", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.id).toBe("https://thewaltdisneycompany.com/press-releases/");
     expect(result.link).toBe("https://thewaltdisneycompany.com/press-releases/");
@@ -23,7 +17,7 @@ describe("waltDisneyPressReleases scraper", () => {
   });
 
   it("parses title, link and datetime from a card", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     const firstEntry = result.entries[0];
     expect(firstEntry.id).toBe(
@@ -39,7 +33,7 @@ describe("waltDisneyPressReleases scraper", () => {
   });
 
   it("ignores feature-row cards and resolves relative links", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     const allLinks = result.entries.map((entry) => entry.link);
     expect(allLinks).not.toContain(

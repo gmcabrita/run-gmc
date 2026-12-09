@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../testing";
 import {
   COVERFLEX_APPLE_CATALOGUE_KV_KEY,
   COVERFLEX_TECHNOLOGY_URL,
@@ -158,13 +159,13 @@ describe("sendAppleCatalogueByEmail", () => {
       pdf: buildPdf(accessoriesPage([["MW5M3ZM/A", "58,00EUR"]]).map(withEuroSign)),
       url: "https://files.test/november.pdf",
     });
-    await sendAppleCatalogueByEmail(env);
+    await runTest(sendAppleCatalogueByEmail);
     expect(sendSpy.mock.calls[0]?.[0]).toMatchObject({
       html: expect.stringContaining("Found 1 products"),
       subject: "New Coverflex Apple catalogue available: November",
     });
 
-    await sendAppleCatalogueByEmail(env);
+    await runTest(sendAppleCatalogueByEmail);
     expect(sendSpy).toHaveBeenCalledTimes(1);
 
     vi.mocked(globalThis.fetch).mockRestore();
@@ -178,7 +179,7 @@ describe("sendAppleCatalogueByEmail", () => {
       ),
       url: "https://files.test/december.pdf",
     });
-    await sendAppleCatalogueByEmail(env);
+    await runTest(sendAppleCatalogueByEmail);
     expect(sendSpy).toHaveBeenCalledTimes(2);
     expect(sendSpy.mock.calls[1]?.[0]).toMatchObject({
       html: expect.stringMatching(/Price changes \(1\)[\s\S]*New products \(1\)[\s\S]*MW5L3ZM/),

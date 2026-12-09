@@ -2,15 +2,9 @@ import { describe, expect, it } from "vitest";
 import { parse } from "./sqliteNews";
 import html from "./__fixtures__/sqlite-news.html";
 
-function createResponse() {
-  return new Response(html, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
-
 describe("sqliteNews scraper", () => {
   it("parses and sorts SQLite news entries", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result).toMatchObject({
       description: "Recent news from the SQLite project",
@@ -28,7 +22,7 @@ describe("sqliteNews scraper", () => {
   });
 
   it("extracts release links, descriptions, and UTC dates", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.entries[0]).toEqual({
       datetime: new Date("2026-06-26T00:00:00.000Z"),
@@ -48,7 +42,7 @@ describe("sqliteNews scraper", () => {
   });
 
   it("falls back to the news anchor when a heading has no link", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.entries[1]).toEqual({
       datetime: new Date("2026-05-05T00:00:00.000Z"),

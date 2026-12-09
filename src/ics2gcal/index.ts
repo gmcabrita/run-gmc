@@ -1,5 +1,3 @@
-import type { Hono } from "hono";
-
 const textProperties = new Set(["SUMMARY", "DESCRIPTION", "LOCATION"]);
 
 type IcsProperty = {
@@ -310,17 +308,4 @@ export function icsTextToGoogleCalendarUrl(text: string): IcsToGoogleCalendarUrl
   }
 
   return { status: "ok", url: eventToGoogleCalendarUrl(event).url };
-}
-
-export function addIcs2GcalEndpoint(app: Hono<{ Bindings: Env }>) {
-  app.post("/ics2gcal", async (ctx) => {
-    const result = icsTextToGoogleCalendarUrl(await ctx.req.text());
-
-    if (result.status === "error") {
-      ctx.status(400);
-      return ctx.text(result.message);
-    }
-
-    return ctx.text(result.url);
-  });
 }

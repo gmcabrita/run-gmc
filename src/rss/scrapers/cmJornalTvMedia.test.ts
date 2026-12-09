@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../../testing";
 import pageOneHtml from "./__fixtures__/cm-jornal-tv-media-page-1.html";
 import pageTwoHtml from "./__fixtures__/cm-jornal-tv-media-page-2.html";
-import { parsePage, scrapeFirstTwoPages } from "./cmJornalTvMedia";
+import { CmJornalError, get, parsePage } from "./cmJornalTvMedia";
 
 const FIRST_PAGE_URL =
   "https://www.cmjornal.pt/tv-media/loadmore?friendlyUrl=tv-media&contentStartIndex=0";
@@ -14,13 +16,23 @@ function createResponse(html: string) {
   });
 }
 
-function readFetchUrl(input: RequestInfo | URL): string {
-  return new Request(input).url;
+function mockFetch(respond: (url: string) => Response) {
+  const fetchCalls: Array<string> = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = new Request(input).url;
+    fetchCalls.push(url);
+    return respond(url);
+  });
+  return fetchCalls;
 }
 
 describe("cmJornalTvMedia scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("parses loadmore entries and next page", async () => {
-    const result = await parsePage(createResponse(pageOneHtml));
+    const result = await parsePage(pageOneHtml);
 
     expect(result.entries).toHaveLength(2);
     expect(result.nextPageURL).toBe(SECOND_PAGE_URL);
@@ -43,11 +55,7 @@ describe("cmJornalTvMedia scraper", () => {
   });
 
   it("fetches only the first two loadmore pages", async () => {
-    const fetchCalls: Array<string> = [];
-    const fetchFn: typeof fetch = async (input) => {
-      const url = readFetchUrl(input);
-      fetchCalls.push(url);
-
+    const fetchCalls = mockFetch((url) => {
       if (url === FIRST_PAGE_URL) {
         return createResponse(pageOneHtml);
       }
@@ -57,9 +65,9 @@ describe("cmJornalTvMedia scraper", () => {
       }
 
       throw new Error(`Unexpected fetch: ${url}`);
-    };
+    });
 
-    const result = await scrapeFirstTwoPages(fetchFn);
+    const result = await runTest(get);
 
     expect(fetchCalls).toEqual([FIRST_PAGE_URL, SECOND_PAGE_URL]);
     expect(result.id).toBe("https://www.cmjornal.pt/tv-media");
@@ -78,12 +86,8 @@ describe("cmJornalTvMedia scraper", () => {
   });
 
   it("retries retryable failures while loading a page", async () => {
-    const fetchCalls: Array<string> = [];
     let firstPageAttempts = 0;
-    const fetchFn: typeof fetch = async (input) => {
-      const url = readFetchUrl(input);
-      fetchCalls.push(url);
-
+    const fetchCalls = mockFetch((url) => {
       if (url === FIRST_PAGE_URL) {
         firstPageAttempts += 1;
 
@@ -103,11 +107,21 @@ describe("cmJornalTvMedia scraper", () => {
       }
 
       throw new Error(`Unexpected fetch: ${url}`);
-    };
+    });
 
-    const result = await scrapeFirstTwoPages(fetchFn);
+    const result = await runTest(get);
 
     expect(fetchCalls).toEqual([FIRST_PAGE_URL, FIRST_PAGE_URL, FIRST_PAGE_URL, SECOND_PAGE_URL]);
     expect(result.entries).toHaveLength(4);
+  });
+
+  it("does not retry failed responses", async () => {
+    const fetchCalls = mockFetch(() => new Response(null, { status: 500 }));
+
+    const error = await runTest(Effect.flip(get));
+
+    expect(fetchCalls).toEqual([FIRST_PAGE_URL]);
+    expect(error).toBeInstanceOf(CmJornalError);
+    expect(error.message).toBe("CM Jornal request failed: 500");
   });
 });

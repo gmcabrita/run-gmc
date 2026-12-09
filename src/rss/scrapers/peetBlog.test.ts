@@ -4,11 +4,7 @@ import html from "./__fixtures__/peet-blog.html";
 
 describe("peetBlog scraper", () => {
   it("parses blog posts from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://blog.peet.ws/");
     expect(result.link).toBe("https://blog.peet.ws/");
@@ -27,11 +23,7 @@ describe("peetBlog scraper", () => {
   });
 
   it("normalizes fallback date and title text", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.entries[1]).toEqual({
       datetime: new Date(Date.UTC(2026, 5, 5)),

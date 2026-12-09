@@ -1,8 +1,7 @@
-import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
+import { Effect, Option, Schema } from "effect";
+import { HttpClient } from "effect/http";
+import { USERAGENT, consume, isValidRSSEntry, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { boolean, fallback, looseObject, safeParse, string } from "valibot";
-import type { InferOutput } from "valibot";
 
 const SITE_ORIGIN = "https://www.cmjornal.pt";
 const SECTION_PATH = "/tv-media";
@@ -29,8 +28,6 @@ const PT_MONTH_INDEX = new Map([
   ["dezembro", 11],
 ]);
 
-type FetchFn = typeof fetch;
-
 interface DraftEntry extends RSSEntry {
   publishedAt: string;
 }
@@ -38,11 +35,6 @@ interface DraftEntry extends RSSEntry {
 interface LoadMorePage {
   entries: Array<RSSEntry>;
   nextPageURL?: string;
-}
-
-interface ParsedPageResult {
-  isPartial: boolean;
-  page: LoadMorePage;
 }
 
 const HTML_ENTITY_BY_NAME = new Map([
@@ -53,15 +45,24 @@ const HTML_ENTITY_BY_NAME = new Map([
   ["nbsp", " "],
   ["quot", '"'],
 ]);
-const RetryableFailureSchema = looseObject({
-  message: fallback(string(), ""),
-  retryable: fallback(boolean(), false),
+const RetryableFailureSchema = Schema.Struct({
+  message: lenientOptional(Schema.String),
+  retryable: lenientOptional(Schema.Boolean),
 });
-type RetryableFailure = InferOutput<typeof RetryableFailureSchema>;
+const decodeRetryableFailure = Schema.decodeUnknownOption(RetryableFailureSchema);
 
-function isRetryableFailure(failure: RetryableFailure): boolean {
-  return failure.retryable || failure.message.includes("Network connection lost");
+function isRetryableFailure(cause: unknown): boolean {
+  return Option.match(decodeRetryableFailure(cause), {
+    onNone: () => false,
+    onSome: (failure) =>
+      failure.retryable === true || (failure.message ?? "").includes("Network connection lost"),
+  });
 }
+
+export class CmJornalError extends Schema.TaggedError<
+  CmJornalError,
+  { readonly brand: unique symbol }
+>()("CmJornalError", { message: Schema.String }) {}
 
 function decodeHtmlEntities(text: string): string {
   return text.replaceAll(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match: string, entity: string) => {
@@ -161,21 +162,6 @@ function buildFallbackNextPageURL(currentPageURL: string): string {
   return url.toString();
 }
 
-async function fetchPage(url: string, fetchFn: FetchFn): Promise<Response> {
-  const response = await fetchFn(url, {
-    headers: {
-      accept: "text/html, */*;q=0.1",
-      "user-agent": USERAGENT,
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error(`CM Jornal request failed: ${response.status}`);
-  }
-
-  return response;
-}
-
 function buildFeed(entries: Array<RSSEntry>): RSSData {
   return {
     description: "CM Jornal TV Media",
@@ -187,17 +173,9 @@ function buildFeed(entries: Array<RSSEntry>): RSSData {
   };
 }
 
-export async function parsePage(response: Response): Promise<LoadMorePage> {
-  return (await parsePageWithFallback(response)).page;
-}
-
-async function parsePageWithFallback(
-  response: Response,
-  fallbackNextPageURL?: string,
-): Promise<ParsedPageResult> {
+export async function parsePage(html: string, fallbackNextPageURL?: string): Promise<LoadMorePage> {
   const draftEntries: Array<DraftEntry> = [];
   let nextPageURL: string | undefined;
-  let isPartial = false;
 
   const rewriter = new HTMLRewriter()
     .on("article.destaque", {
@@ -268,103 +246,70 @@ async function parsePageWithFallback(
       },
     });
 
-  const body = rewriter.transform(response).body;
+  const body = rewriter.transform(new Response(html)).body;
   if (!body) {
     throw new Error("Missing response body");
   }
-
-  try {
-    await consume(body);
-  } catch (error) {
-    const failure = safeParse(RetryableFailureSchema, error);
-    if (!failure.success || !isRetryableFailure(failure.output) || draftEntries.length === 0) {
-      throw error;
-    }
-
-    isPartial = true;
-  }
+  await consume(body);
 
   if (!nextPageURL && fallbackNextPageURL && draftEntries.length > 0) {
     nextPageURL = fallbackNextPageURL;
   }
 
   return {
-    isPartial,
-    page: {
-      entries: draftEntries
-        .values()
-        .map((entry) => {
-          const title = normalizeWhitespace(entry.title);
-          const text = normalizeWhitespace(entry.text ?? "") || title;
+    entries: draftEntries
+      .values()
+      .map((entry) => {
+        const title = normalizeWhitespace(entry.title);
+        const text = normalizeWhitespace(entry.text ?? "") || title;
 
-          return {
-            datetime: parsePtDateTime(entry.publishedAt),
-            id: entry.id,
-            imageURL: entry.imageURL,
-            link: entry.link,
-            text,
-            title,
-          };
-        })
-        .filter(isValidRSSEntry)
-        .toArray(),
-      nextPageURL,
-    },
+        return {
+          datetime: parsePtDateTime(entry.publishedAt),
+          id: entry.id,
+          imageURL: entry.imageURL,
+          link: entry.link,
+          text,
+          title,
+        };
+      })
+      .filter(isValidRSSEntry)
+      .toArray(),
+    nextPageURL,
   };
 }
 
-function selectBestPage(bestPage: LoadMorePage | undefined, candidate: LoadMorePage): LoadMorePage {
-  return !bestPage || candidate.entries.length > bestPage.entries.length ? candidate : bestPage;
-}
+const fetchPageHtml = Effect.fn("cmJornalTvMedia.fetchPage")(function* (url: string) {
+  const response = yield* HttpClient.get(url, {
+    headers: {
+      accept: "text/html, */*;q=0.1",
+      "user-agent": USERAGENT,
+    },
+  });
 
-function shouldRetryLoad(failure: RetryableFailure | undefined, attempt: number): boolean {
-  return Boolean(failure && isRetryableFailure(failure) && attempt < REQUEST_RETRY_COUNT - 1);
-}
-
-async function loadPage(url: string, fetchFn: FetchFn): Promise<LoadMorePage> {
-  let bestPage: LoadMorePage | undefined;
-  let lastError: Error | undefined;
-
-  for (let attempt = 0; attempt < REQUEST_RETRY_COUNT; attempt += 1) {
-    try {
-      const response = await fetchPage(url, fetchFn);
-      const result = await parsePageWithFallback(response, buildFallbackNextPageURL(url));
-      bestPage = selectBestPage(bestPage, result.page);
-
-      if (!result.isPartial || result.page.entries.length >= PAGE_SIZE) {
-        return result.page;
-      }
-    } catch (error) {
-      if (error instanceof Error) {
-        lastError = error;
-      }
-
-      const failure = safeParse(RetryableFailureSchema, error);
-      if (!shouldRetryLoad(failure.success ? failure.output : undefined, attempt)) {
-        if (bestPage) {
-          return bestPage;
-        }
-
-        throw error;
-      }
-    }
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new CmJornalError({ message: `CM Jornal request failed: ${response.status}` });
   }
 
-  if (bestPage) {
-    return bestPage;
-  }
+  return yield* response.text;
+});
 
-  throw lastError ?? new Error("Failed to load CM Jornal page");
-}
+const loadPage = (url: string) =>
+  fetchPageHtml(url).pipe(
+    Effect.retry({
+      times: REQUEST_RETRY_COUNT - 1,
+      while: (error) => error._tag === "HttpClientError" && isRetryableFailure(error.cause),
+    }),
+    Effect.flatMap((html) => Effect.promise(() => parsePage(html, buildFallbackNextPageURL(url)))),
+  );
 
-export async function scrapeFirstTwoPages(fetchFn: FetchFn): Promise<RSSData> {
+export const get = Effect.gen(function* () {
   const entries: Array<RSSEntry> = [];
   const seenIds = new Set<string>();
   let currentPageURL: string | undefined = FIRST_PAGE_URL;
 
   for (let pageNumber = 0; pageNumber < 2 && currentPageURL; pageNumber += 1) {
-    const pageURL = currentPageURL;
-    const page = await loadPage(pageURL, fetchFn);
+    const pageURL: string = currentPageURL;
+    const page = yield* loadPage(pageURL);
 
     for (const entry of page.entries) {
       if (seenIds.has(entry.id)) {
@@ -382,8 +327,4 @@ export async function scrapeFirstTwoPages(fetchFn: FetchFn): Promise<RSSData> {
   }
 
   return buildFeed(entries);
-}
-
-export async function get(_ctx: ScraperContext, fetchFn: FetchFn = fetch): Promise<RSSData> {
-  return scrapeFirstTwoPages(fetchFn);
-}
+}).pipe(Effect.withSpan("cmJornalTvMedia.get"));

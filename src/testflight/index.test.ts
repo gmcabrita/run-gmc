@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../testing";
 import fullHtml from "./__fixtures__/tldraw-notes-full.html";
 import { checkTestflightBeta, getTestflightJoinUrl, parseTestflightBetaPage } from "./index";
 
@@ -54,7 +55,7 @@ describe("testflight", () => {
   it("does not email while the beta is full", async () => {
     mockFetch({ [getTestflightJoinUrl(ID)]: () => new Response(fullHtml) });
 
-    expect(await checkTestflightBeta(env, ID)).toMatchObject({ closed: true, emailed: false });
+    expect(await runTest(checkTestflightBeta(ID))).toMatchObject({ closed: true, emailed: false });
   });
 
   it("emails at most once per day for each beta", async () => {
@@ -63,10 +64,10 @@ describe("testflight", () => {
       [getTestflightJoinUrl(OTHER_ID)]: () => new Response(openHtml),
     });
 
-    expect((await checkTestflightBeta(env, ID)).emailed).toBe(true);
-    expect((await checkTestflightBeta(env, ID)).emailed).toBe(false);
+    expect((await runTest(checkTestflightBeta(ID))).emailed).toBe(true);
+    expect((await runTest(checkTestflightBeta(ID))).emailed).toBe(false);
     // The other beta has its own idempotency key.
-    expect((await checkTestflightBeta(env, OTHER_ID)).emailed).toBe(true);
+    expect((await runTest(checkTestflightBeta(OTHER_ID))).emailed).toBe(true);
   });
 
   it("emails again when the beta opens after being full", async () => {
@@ -75,18 +76,21 @@ describe("testflight", () => {
 
     const idempotencyKey = `testflight-${ID}-${new Date().toISOString().slice(0, 10)}`;
 
-    expect((await checkTestflightBeta(env, ID)).emailed).toBe(true);
+    expect((await runTest(checkTestflightBeta(ID))).emailed).toBe(true);
     expect(await env.RUN_GMC_EMAIL_IDEMPOTENCY_KV.get(idempotencyKey)).not.toBeNull();
     html = fullHtml;
-    expect((await checkTestflightBeta(env, ID)).emailed).toBe(false);
+    expect((await runTest(checkTestflightBeta(ID))).emailed).toBe(false);
     expect(await env.RUN_GMC_EMAIL_IDEMPOTENCY_KV.get(idempotencyKey)).toBeNull();
     html = openHtml;
-    expect((await checkTestflightBeta(env, ID)).emailed).toBe(true);
+    expect((await runTest(checkTestflightBeta(ID))).emailed).toBe(true);
   });
 
   it("throws on an error response and does not email", async () => {
     mockFetch({ [getTestflightJoinUrl(ID)]: () => new Response("nope", { status: 503 }) });
 
-    await expect(checkTestflightBeta(env, ID)).rejects.toThrow("returned 503");
+    await expect(runTest(checkTestflightBeta(ID))).rejects.toMatchObject({
+      _tag: "TestflightError",
+      message: expect.stringContaining("returned 503"),
+    });
   });
 });

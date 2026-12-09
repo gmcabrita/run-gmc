@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { parse } from "./cinemaxRtpPassatempos";
+import { env } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../../testing";
+import { parse, sendCinemaxRtpPassatemposEntriesByEmail } from "./cinemaxRtpPassatempos";
 
 const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
@@ -26,12 +28,8 @@ const xml = `<?xml version="1.0" encoding="UTF-8"?>
 </rss>`;
 
 describe("cinemax RTP passatempos scraper", () => {
-  it("parses passatempos from feed", async () => {
-    const response = new Response(xml, {
-      headers: { "Content-Type": "application/rss+xml" },
-    });
-
-    const result = await parse(response);
+  it("parses passatempos from feed", () => {
+    const result = parse(xml);
 
     expect(result.id).toBe("https://cinemax.rtp.pt/passatempos/feed/");
     expect(result.link).toBe("https://cinemax.rtp.pt/passatempos/");
@@ -47,21 +45,46 @@ describe("cinemax RTP passatempos scraper", () => {
     expect(result.entries[1]?.title).toBe("[Terminado] Antestreia: “Mais Forte Que Eu”");
   });
 
-  it("keeps finished passatempos when all entries are finished", async () => {
-    const response = new Response(
+  it("keeps finished passatempos when all entries are finished", () => {
+    const result = parse(
       xml.replace(
         "<title>Antestreia: &#8220;O Dia da Revelação&#8221;</title>",
         "<title>[Terminado] Antestreia: &#8220;O Dia da Revelação&#8221;</title>",
       ),
-      {
-        headers: { "Content-Type": "application/rss+xml" },
-      },
     );
-
-    const result = await parse(response);
 
     expect(result.entries).toHaveLength(2);
     expect(result.entries[0]?.title).toBe("[Terminado] Antestreia: “O Dia da Revelação”");
     expect(result.entries[1]?.title).toBe("[Terminado] Antestreia: “Mais Forte Que Eu”");
+  });
+
+  describe("sendCinemaxRtpPassatemposEntriesByEmail", () => {
+    const kv = env.RUN_GMC_EMAIL_IDEMPOTENCY_KV;
+
+    beforeEach(async () => {
+      const { keys } = await kv.list({ prefix: "cinemax-rtp-passatempos-" });
+      await Promise.all(keys.map(({ name }) => kv.delete(name)));
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("emails only unfinished passatempos", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async () => new Response(xml));
+
+      const data = await runTest(sendCinemaxRtpPassatemposEntriesByEmail);
+
+      expect(new Request(...(fetchSpy.mock.calls[0] ?? [""])).url).toBe(
+        "https://cinemax.rtp.pt/passatempos/feed/",
+      );
+      expect(data.entries).toHaveLength(2);
+      const { keys } = await kv.list({ prefix: "cinemax-rtp-passatempos-" });
+      expect(keys.map(({ name }) => name)).toEqual([
+        "cinemax-rtp-passatempos-https://cinemax.rtp.pt/?post_type=passatempos&p=11778",
+      ]);
+    });
   });
 });

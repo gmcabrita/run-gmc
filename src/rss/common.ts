@@ -1,7 +1,12 @@
-import type { Context } from "hono";
+import { Effect, Schema } from "effect";
 import type { RSSEntry } from "@rss/types";
 
-export type ScraperContext = Context<{ Bindings: Env }>;
+// An optional field that decodes to `undefined` when its value is invalid, so
+// one malformed field does not drop the whole item.
+export const lenientOptional = <S extends Schema.Top>(schema: S) =>
+  Schema.optional(
+    Schema.UndefinedOr(schema).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined))),
+  );
 
 export const USERAGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";

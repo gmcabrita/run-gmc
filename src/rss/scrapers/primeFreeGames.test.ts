@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
-import { parse } from "./primeFreeGames";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { runTest } from "../../testing";
+import { get, parse } from "./primeFreeGames";
 import json from "./__fixtures__/prime-free-games.json";
 
 describe("primeFreeGames json parser", () => {
@@ -70,5 +71,41 @@ describe("primeFreeGames json parser", () => {
     const result = parse(jsonWithInvalid);
     expect(result.entries.length).toBe(1);
     expect(result.entries[0].id).toBe("valid-game");
+  });
+});
+
+describe("primeFreeGames get", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("sends the home page cookies and CSRF token with the GraphQL request", async () => {
+    const homeHeaders = new Headers({ "content-type": "text/html" });
+    homeHeaders.append("set-cookie", "session-id=abc; Path=/; Secure");
+    homeHeaders.append("set-cookie", "csm-hit=xyz; Path=/; Secure");
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response('<form><input name="csrf-key" value="token-123"></form>', {
+          headers: homeHeaders,
+        }),
+      )
+      .mockResolvedValueOnce(Response.json(json));
+
+    const result = await runTest(get);
+
+    expect(result.entries).toHaveLength(3);
+    const requests = fetchSpy.mock.calls.map(([input, init]) => new Request(input, init));
+    expect(requests.map((request) => request.url)).toEqual([
+      "https://gaming.amazon.com/home",
+      "https://gaming.amazon.com/graphql",
+    ]);
+    expect(requests[1].method).toBe("POST");
+    expect(requests[1].headers.get("cookie")).toBe("session-id=abc; csm-hit=xyz");
+    expect(requests[1].headers.get("csrf-token")).toBe("token-123");
+    expect(await requests[1].json()).toMatchObject({
+      operationName: "OffersContext_Offers_And_Items",
+      variables: { pageSize: 999 },
+    });
   });
 });

@@ -1,44 +1,35 @@
+import { Clock, Effect, Schema } from "effect";
+import { HttpClientResponse } from "effect/http";
+import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
-import { createProxiedFetch } from "../../proxiedFetch";
 import type { RSSData, RSSEntry } from "@rss/types";
-import {
-  array,
-  looseObject,
-  nullish,
-  number,
-  object,
-  parse as parseValibot,
-  string,
-} from "valibot";
-import type { InferOutput } from "valibot";
 
 const BASE_URL = "https://informacao.lisboa.pt";
 const API_URL =
   "https://informacao.lisboa.pt/agenda?extensao=sfeventmgt&ambito=filter_sem_paginacao&pid=25&lang=0&cat_pai=19&offset=0";
 
-const DateValueSchema = object({ date: string() });
-const InformacaoLisboaAgendaPayloadSchema = array(
-  looseObject({
-    categories: array(looseObject({ title: string() })),
-    enddate: nullish(DateValueSchema),
-    slug: string(),
-    startdate: nullish(DateValueSchema),
-    title: string(),
-    uid: number(),
+const DateValueSchema = Schema.Struct({ date: Schema.String });
+const InformacaoLisboaAgendaPayloadSchema = Schema.Array(
+  Schema.Struct({
+    categories: Schema.Array(Schema.Struct({ title: Schema.String })),
+    enddate: Schema.optional(Schema.NullOr(DateValueSchema)),
+    slug: Schema.String,
+    startdate: Schema.optional(Schema.NullOr(DateValueSchema)),
+    title: Schema.String,
+    uid: Schema.Finite,
   }),
 );
 
-type InformacaoLisboaAgendaPayload = InferOutput<typeof InformacaoLisboaAgendaPayloadSchema>;
+type InformacaoLisboaAgendaPayload = typeof InformacaoLisboaAgendaPayloadSchema.Type;
 
-export async function parse(json: InformacaoLisboaAgendaPayload): Promise<RSSData> {
+export function parse(json: InformacaoLisboaAgendaPayload, now: Date = new Date()): RSSData {
   const entries: Array<RSSEntry> = json
     .map((item) => {
       const link = `${BASE_URL}/agenda/o-que-fazer/${item.slug}/`;
       const text = `<strong>Categorias:</strong> ${item.categories.map((c) => c.title).join(", ")}<br>${item.title}<br>De ${item.startdate?.date} a ${item.enddate?.date}`;
 
       return {
-        datetime: new Date(item.startdate?.date ?? new Date()),
+        datetime: new Date(item.startdate?.date ?? now),
         id: String(item.uid),
         link,
         text,
@@ -57,13 +48,12 @@ export async function parse(json: InformacaoLisboaAgendaPayload): Promise<RSSDat
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await createProxiedFetch(_ctx.env)(API_URL, {
-    headers: {
-      accept: "application/json",
-    },
-  });
-
-  const json = parseValibot(InformacaoLisboaAgendaPayloadSchema, await response.json());
-  return parse(json);
-}
+export const get = Effect.gen(function* () {
+  const relay = yield* RelayHttpClient;
+  const response = yield* relay.get(API_URL, { headers: { accept: "application/json" } });
+  const json = yield* HttpClientResponse.schemaBodyJson(InformacaoLisboaAgendaPayloadSchema)(
+    response,
+  );
+  const now = yield* Clock.currentTimeMillis;
+  return parse(json, new Date(now));
+});

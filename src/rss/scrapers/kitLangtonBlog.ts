@@ -1,8 +1,9 @@
+import { Effect } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, isValidRSSEntry, consume } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const entries: Array<RSSEntry> = [];
   let currentEntry: RSSEntry | null = null;
 
@@ -31,7 +32,7 @@ export async function parse(response: Response): Promise<RSSData> {
         }
       },
     });
-  await consume(rewriter.transform(response).body);
+  await consume(rewriter.transform(new Response(html)).body);
   return {
     description: "Kit Langton",
     entries: entries
@@ -53,13 +54,9 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch("https://www.kitlangton.com/", {
-    headers: {
-      "Content-Type": "text/html",
-      "user-agent": USERAGENT,
-    },
+export const get = Effect.gen(function* () {
+  const html = yield* getText("https://www.kitlangton.com/", {
+    headers: { "content-type": "text/html", "user-agent": USERAGENT },
   });
-
-  return parse(response);
-}
+  return yield* Effect.promise(() => parse(html));
+});

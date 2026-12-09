@@ -2,6 +2,7 @@
   "name": "run-gmc",
   "type": "module",
   "scripts": {
+    "prepare": "effect-tsgo patch --typescript --oxlint --tsrs",
     "dev": "cf dev",
     "build": "cf build",
     "sentry:sourcemaps": "sentry sourcemaps upload --org=goncalo-mendes-cabrita --project=run-gmc .cloudflare/output/v1/workers/default/bundle",
@@ -10,24 +11,27 @@
     "coverflex-uat": "pnpm dlx tsx bin/coverflex-uat.ts",
     "test": "vitest",
     "fmt": "oxfmt --write .",
-    "lint": "oxfmt --check . && oxlint",
+    "lint": "oxfmt --check . && effect-tsgo --tsrs-lint oxlint --deny-warnings",
     "skills:update": "skills add cloudflare/skills --skill cloudflare --skill durable-objects --skill workers-best-practices --agent universal --yes",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check": "pnpm typecheck && pnpm lint"
   },
   "dependencies": {
     "@cloudflare/playwright": "^1.4.0",
-    "@sentry/cloudflare": "^11.24.0",
+    "@sentry/cloudflare": "11.25.0",
+    "@sentry/effect": "11.25.0",
+    "effect": "4.2.1",
     "feed": "^6.0.0",
-    "hono": "^5.0.0",
     "postal-mime": "^4.2.1",
     "unpdf": "^3.0.0",
-    "valibot": "^1.6.0",
     "xml2js": "^0.6.2"
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "^0.2.0",
     "@cloudflare/vite-plugin": "^2.0.1",
     "@cloudflare/vitest-plugin": "^1.11.1",
+    "@effect/tsgo": "0.76.2",
+    "@effect/vitest": "4.2.1",
     "@nkzw/oxlint-config": "4.1.0",
     "@types/node": "^26.6.11",
     "@types/xml2js": "^0.4.14",

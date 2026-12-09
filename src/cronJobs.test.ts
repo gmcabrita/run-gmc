@@ -1,53 +1,43 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { runCronJobs } from "./cronJobs";
 
-async function aggregateRejectionOf(promise: Promise<unknown>): Promise<AggregateError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AggregateError) {
-      return error;
-    }
-    throw error;
-  }
-  throw new Error("Expected the promise to reject");
-}
-
 describe("runCronJobs", () => {
-  it("resolves when every job succeeds", async () => {
-    await expect(runCronJobs({ a: Promise.resolve(1), b: Promise.resolve(2) })).resolves.toBe(
-      undefined,
-    );
-  });
+  it.effect("succeeds when every job succeeds", () =>
+    runCronJobs({ a: Effect.succeed(1), b: Effect.succeed(2) }),
+  );
 
-  it("waits for every job and reports each failure by name with its original error", async () => {
-    const bolError = new Error("bol down");
-    const nosError = new Error("nos down");
-    let slowJobFinished = false;
-    const slowJob = (async () => {
-      await new Promise((resolve) => {
-        setTimeout(resolve, 10);
-      });
-      slowJobFinished = true;
-    })();
+  it.effect("waits for every job and reports each failure by name with its original error", () =>
+    Effect.gen(function* () {
+      const bolError = new Error("bol down");
+      const nosError = new Error("nos down");
+      let slowJobFinished = false;
+      const slow = Effect.sleep("10 millis").pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            slowJobFinished = true;
+          }),
+        ),
+      );
 
-    const error = await aggregateRejectionOf(
-      runCronJobs({
-        bol: Promise.reject(bolError),
-        nos: Promise.reject(nosError),
-        slow: slowJob,
-      }),
-    );
+      const fiber = yield* runCronJobs({
+        bol: Effect.fail(bolError),
+        nos: Effect.die(nosError),
+        slow,
+      }).pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("10 millis");
+      const error = yield* Fiber.join(fiber);
 
-    expect(slowJobFinished).toBe(true);
-    expect(error.errors).toEqual([
-      new Error("bol failed", { cause: bolError }),
-      new Error("nos failed", { cause: nosError }),
-    ]);
-    expect(
-      error.errors.map((failure: unknown) =>
-        failure instanceof Error ? failure.cause : undefined,
-      ),
-    ).toEqual([bolError, nosError]);
-  });
+      assert.isTrue(slowJobFinished);
+      assert.instanceOf(error, AggregateError);
+      assert.deepStrictEqual(
+        error.errors.map((failure: Error) => [failure.message, failure.cause]),
+        [
+          ["bol failed", bolError],
+          ["nos failed", nosError],
+        ],
+      );
+    }),
+  );
 });

@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
-import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../testing";
+import { makeWorker } from "../worker";
 import {
-  addCinecartazQuestionEndpoints,
   buildCinecartazQuestionEmail,
   parseCinecartazQuestionPage,
   sendCinecartazQuestionsByEmail,
@@ -40,6 +40,12 @@ function mockCinecartazPages(failures: Record<string, number>) {
   });
 }
 
+function requestEndpoint() {
+  return makeWorker(env).fetch(
+    new Request("https://run.gmcabrita.com/cinecartaz.sendPassatempoQuestionsByEmail"),
+  );
+}
+
 describe("cinecartaz passatempo question", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -47,10 +53,7 @@ describe("cinecartaz passatempo question", () => {
 
   it("checks every passatempo on the listing page", async () => {
     mockCinecartazPages({});
-    const app = new Hono<{ Bindings: Env }>();
-    addCinecartazQuestionEndpoints(app);
-
-    const response = await app.request("/cinecartaz.sendPassatempoQuestionsByEmail");
+    const response = await requestEndpoint();
 
     expect(await response.json()).toEqual([
       expect.objectContaining({ posted: false, url: FIRST_PASSATEMPO_URL }),
@@ -61,7 +64,7 @@ describe("cinecartaz passatempo question", () => {
   it("checks the other passatempos when one page fails", async () => {
     const fetchSpy = mockCinecartazPages({ [FIRST_PASSATEMPO_URL]: 500 });
 
-    await expect(sendCinecartazQuestionsByEmail(env)).rejects.toThrow(AggregateError);
+    await expect(runTest(sendCinecartazQuestionsByEmail)).rejects.toThrow(AggregateError);
     expect(fetchSpy.mock.calls.map(([input]) => new Request(input).url)).toContain(
       SECOND_PASSATEMPO_URL,
     );
@@ -70,15 +73,12 @@ describe("cinecartaz passatempo question", () => {
   it("fails when the listing page fails", async () => {
     mockCinecartazPages({ [PASSATEMPOS_URL]: 503 });
 
-    await expect(sendCinecartazQuestionsByEmail(env)).rejects.toThrow("returned 503");
+    await expect(runTest(sendCinecartazQuestionsByEmail)).rejects.toThrow("returned 503");
   });
 
   it("serves the endpoint response as utf-8 JSON", async () => {
     mockCinecartazPages({});
-    const app = new Hono<{ Bindings: Env }>();
-    addCinecartazQuestionEndpoints(app);
-
-    const response = await app.request("/cinecartaz.sendPassatempoQuestionsByEmail");
+    const response = await requestEndpoint();
 
     expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
     const body = new TextDecoder("utf-8").decode(await response.arrayBuffer());
@@ -87,7 +87,7 @@ describe("cinecartaz passatempo question", () => {
   });
 
   it("reports the question as not posted while the placeholder is shown", async () => {
-    const status = await parseCinecartazQuestionPage(htmlResponse(pendingHtml));
+    const status = await parseCinecartazQuestionPage(pendingHtml);
 
     expect(status.posted).toBe(false);
     expect(status.title).toBe("O Veredito Social | Nos cinemas a 8 de Outubro");
@@ -103,7 +103,7 @@ describe("cinecartaz passatempo question", () => {
       PLACEHOLDER,
       "Os convites ser&#227;o atribu&#237;dos aos primeiros leitores que respondam correctamente &#224; seguinte quest&#227;o:<br><strong>Qual o nome do realizador de A Rede Social?</strong>",
     );
-    const status = await parseCinecartazQuestionPage(htmlResponse(html));
+    const status = await parseCinecartazQuestionPage(html);
 
     expect(status.posted).toBe(true);
     expect(status.description).toContain("Qual o nome do realizador de A Rede Social?");
@@ -114,14 +114,14 @@ describe("cinecartaz passatempo question", () => {
       PLACEHOLDER,
       "Diga-nos o nome do realizador de A Rede Social.",
     );
-    const status = await parseCinecartazQuestionPage(htmlResponse(html));
+    const status = await parseCinecartazQuestionPage(html);
 
     expect(status.posted).toBe(true);
   });
 
   it("does not report a page without the description box as posted", async () => {
     const status = await parseCinecartazQuestionPage(
-      htmlResponse("<html><body><p>Página não encontrada</p></body></html>"),
+      "<html><body><p>Página não encontrada</p></body></html>",
     );
 
     expect(status.posted).toBe(false);

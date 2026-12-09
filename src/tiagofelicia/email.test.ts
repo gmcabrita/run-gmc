@@ -1,7 +1,9 @@
 import { env } from "cloudflare:workers";
+import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../testing";
 import { handleInvoiceEmail } from "./index";
-import { InvoiceNotReadError } from "./simulator";
+import { InvoiceNotReadError, InvoiceSimulatorError } from "./simulator";
 import type { InvoiceSimulation, SimulateInvoice } from "./simulator";
 
 const GMAIL_FORWARD_SENDER = "goncalo.mendes.cabrita+caf_=eletricidade=run.gmcabrita.com@gmail.com";
@@ -57,15 +59,16 @@ describe("handleInvoiceEmail", () => {
 
   it("emails the simulator link and report for a forwarded invoice", async () => {
     const sendSpy = spyOnEmails();
-    const simulate = vi.fn<SimulateInvoice>(async () => SIMULATION);
+    const simulate = vi.fn<SimulateInvoice>(() => Effect.succeed(SIMULATION));
 
-    await handleInvoiceEmail(
-      env,
-      {
-        from: GMAIL_FORWARD_SENDER,
-        raw: rawEmail([{ content: INVOICE_PDF, filename: "FT1.pdf" }]),
-      },
-      simulate,
+    await runTest(
+      handleInvoiceEmail(
+        {
+          from: GMAIL_FORWARD_SENDER,
+          raw: rawEmail([{ content: INVOICE_PDF, filename: "FT1.pdf" }]),
+        },
+        simulate,
+      ),
     );
 
     expect(simulate.mock.calls.map(([pdf]) => pdf)).toEqual([INVOICE_PDF]);
@@ -80,23 +83,23 @@ describe("handleInvoiceEmail", () => {
 
   it("uses the first PDF the simulator can read", async () => {
     const sendSpy = spyOnEmails();
-    const simulate = vi.fn<SimulateInvoice>(async (pdf) => {
-      if (new TextDecoder().decode(pdf).includes("terms")) {
-        throw new InvoiceNotReadError("Isto não é uma fatura.");
-      }
-      return SIMULATION;
-    });
+    const simulate = vi.fn<SimulateInvoice>((pdf) =>
+      new TextDecoder().decode(pdf).includes("terms")
+        ? Effect.fail(new InvoiceNotReadError({ message: "Isto não é uma fatura." }))
+        : Effect.succeed(SIMULATION),
+    );
 
-    await handleInvoiceEmail(
-      env,
-      {
-        from: GMAIL_FORWARD_SENDER,
-        raw: rawEmail([
-          { content: OTHER_PDF, filename: "condicoes.pdf" },
-          { content: INVOICE_PDF, filename: "FT1.pdf" },
-        ]),
-      },
-      simulate,
+    await runTest(
+      handleInvoiceEmail(
+        {
+          from: GMAIL_FORWARD_SENDER,
+          raw: rawEmail([
+            { content: OTHER_PDF, filename: "condicoes.pdf" },
+            { content: INVOICE_PDF, filename: "FT1.pdf" },
+          ]),
+        },
+        simulate,
+      ),
     );
 
     expect(simulate).toHaveBeenCalledTimes(2);
@@ -107,17 +110,18 @@ describe("handleInvoiceEmail", () => {
 
   it("reports why no PDF could be read", async () => {
     const sendSpy = spyOnEmails();
-    const simulate = vi.fn<SimulateInvoice>(async () => {
-      throw new InvoiceNotReadError("Este PDF não tem texto para ler.");
-    });
+    const simulate = vi.fn<SimulateInvoice>(() =>
+      Effect.fail(new InvoiceNotReadError({ message: "Este PDF não tem texto para ler." })),
+    );
 
-    await handleInvoiceEmail(
-      env,
-      {
-        from: GMAIL_FORWARD_SENDER,
-        raw: rawEmail([{ content: INVOICE_PDF, filename: "FT1.pdf" }]),
-      },
-      simulate,
+    await runTest(
+      handleInvoiceEmail(
+        {
+          from: GMAIL_FORWARD_SENDER,
+          raw: rawEmail([{ content: INVOICE_PDF, filename: "FT1.pdf" }]),
+        },
+        simulate,
+      ),
     );
 
     const [email] = sentEmails(sendSpy);
@@ -127,17 +131,22 @@ describe("handleInvoiceEmail", () => {
 
   it("attaches the invoice to the failure email so forwarding it retries", async () => {
     const sendSpy = spyOnEmails();
-    const simulate = vi.fn<SimulateInvoice>(async () => {
-      throw new Error("locator.waitFor: Timeout 30000ms exceeded.");
-    });
+    const simulate = vi.fn<SimulateInvoice>(() =>
+      Effect.fail(
+        new InvoiceSimulatorError({
+          cause: new Error("locator.waitFor: Timeout 30000ms exceeded."),
+        }),
+      ),
+    );
 
-    await handleInvoiceEmail(
-      env,
-      {
-        from: GMAIL_FORWARD_SENDER,
-        raw: rawEmail([{ content: INVOICE_PDF, filename: "FT1.pdf" }]),
-      },
-      simulate,
+    await runTest(
+      handleInvoiceEmail(
+        {
+          from: GMAIL_FORWARD_SENDER,
+          raw: rawEmail([{ content: INVOICE_PDF, filename: "FT1.pdf" }]),
+        },
+        simulate,
+      ),
     );
 
     const [failure] = sentEmails(sendSpy);
@@ -148,19 +157,20 @@ describe("handleInvoiceEmail", () => {
     expect(failure.attachments?.map(attachmentBytes)).toEqual([INVOICE_PDF]);
 
     sendSpy.mockClear();
-    simulate.mockResolvedValue(SIMULATION);
-    await handleInvoiceEmail(
-      env,
-      {
-        from: "goncalo.mendes.cabrita@gmail.com",
-        raw: rawEmail(
-          (failure.attachments ?? []).map((attachment) => ({
-            content: attachmentBytes(attachment),
-            filename: attachment.filename,
-          })),
-        ),
-      },
-      simulate,
+    simulate.mockReturnValue(Effect.succeed(SIMULATION));
+    await runTest(
+      handleInvoiceEmail(
+        {
+          from: "goncalo.mendes.cabrita@gmail.com",
+          raw: rawEmail(
+            (failure.attachments ?? []).map((attachment) => ({
+              content: attachmentBytes(attachment),
+              filename: attachment.filename,
+            })),
+          ),
+        },
+        simulate,
+      ),
     );
 
     expect(sentEmails(sendSpy).map((email) => email.subject)).toEqual([
@@ -168,17 +178,38 @@ describe("handleInvoiceEmail", () => {
     ]);
   });
 
+  it("sends the failure email when the simulation dies unexpectedly", async () => {
+    const sendSpy = spyOnEmails();
+    const simulate = vi.fn<SimulateInvoice>(() => Effect.die(new Error("browser crashed")));
+
+    await runTest(
+      handleInvoiceEmail(
+        {
+          from: GMAIL_FORWARD_SENDER,
+          raw: rawEmail([{ content: INVOICE_PDF, filename: "FT1.pdf" }]),
+        },
+        simulate,
+      ),
+    );
+
+    const [failure] = sentEmails(sendSpy);
+    expect(failure.subject).toBe("Simulação de eletricidade falhou: Fatura novembro");
+    expect(failure.html).toContain("browser crashed");
+    expect(failure.attachments?.map(attachmentBytes)).toEqual([INVOICE_PDF]);
+  });
+
   it("does not simulate emails from unknown senders and shows them to me", async () => {
     const sendSpy = spyOnEmails();
-    const simulate = vi.fn<SimulateInvoice>(async () => SIMULATION);
+    const simulate = vi.fn<SimulateInvoice>(() => Effect.succeed(SIMULATION));
 
-    await handleInvoiceEmail(
-      env,
-      {
-        from: "forwarding-noreply@google.com",
-        raw: rawEmail([{ content: INVOICE_PDF, filename: "FT1.pdf" }]),
-      },
-      simulate,
+    await runTest(
+      handleInvoiceEmail(
+        {
+          from: "forwarding-noreply@google.com",
+          raw: rawEmail([{ content: INVOICE_PDF, filename: "FT1.pdf" }]),
+        },
+        simulate,
+      ),
     );
 
     expect(simulate).not.toHaveBeenCalled();
@@ -191,16 +222,17 @@ describe("handleInvoiceEmail", () => {
     const sendSpy = spyOnEmails();
     const confirmationUrl = "https://mail-settings.google.com/mail/vf-%5BANGjdJ%5D-abc?a=1&b=2";
 
-    await handleInvoiceEmail(
-      env,
-      {
-        from: "forwarding-noreply@google.com",
-        raw: rawEmail(
-          [],
-          `Confirmation code: 123456789\r\n\r\nTo allow forwarding, click:\r\n${confirmationUrl}`,
-        ),
-      },
-      vi.fn<SimulateInvoice>(),
+    await runTest(
+      handleInvoiceEmail(
+        {
+          from: "forwarding-noreply@google.com",
+          raw: rawEmail(
+            [],
+            `Confirmation code: 123456789\r\n\r\nTo allow forwarding, click:\r\n${confirmationUrl}`,
+          ),
+        },
+        vi.fn<SimulateInvoice>(),
+      ),
     );
 
     const [email] = sentEmails(sendSpy);
@@ -212,9 +244,9 @@ describe("handleInvoiceEmail", () => {
 
   it("reports an email without a PDF", async () => {
     const sendSpy = spyOnEmails();
-    const simulate = vi.fn<SimulateInvoice>(async () => SIMULATION);
+    const simulate = vi.fn<SimulateInvoice>(() => Effect.succeed(SIMULATION));
 
-    await handleInvoiceEmail(env, { from: GMAIL_FORWARD_SENDER, raw: rawEmail([]) }, simulate);
+    await runTest(handleInvoiceEmail({ from: GMAIL_FORWARD_SENDER, raw: rawEmail([]) }, simulate));
 
     expect(simulate).not.toHaveBeenCalled();
     expect(sentEmails(sendSpy).map((email) => email.subject)).toEqual([

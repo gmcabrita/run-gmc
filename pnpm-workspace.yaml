@@ -6,5 +6,5 @@ allowBuilds:
 minimumReleaseAge: 0
 
 permissions:
-  '@cloudflare/oxlint-config':
+  "@cloudflare/oxlint-config":
     skills: true

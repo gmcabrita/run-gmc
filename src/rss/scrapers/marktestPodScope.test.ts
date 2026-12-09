@@ -4,11 +4,7 @@ import html from "./__fixtures__/marktest-pod-scope.html";
 
 describe("marktestPodScope scraper", () => {
   it("parses ranking from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.marktest.com/pod_scope/");
     expect(result.link).toBe("https://www.marktest.com/pod_scope/");

@@ -1,17 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { parse } from "./adAgeNews";
+import { AdAgeNewsError, parse } from "./adAgeNews";
 import html from "./__fixtures__/ad-age-news.html";
 
-function createResponse() {
-  return new Response(html, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
-
 describe("adAgeNews scraper", () => {
-  it("parses stories from Fusion content cache", async () => {
+  it("parses stories from Fusion content cache", () => {
     const now = new Date("2026-04-08T12:00:00Z");
-    const result = await parse(createResponse(), now);
+    const result = parse(html, now);
 
     expect(result.id).toBe("https://adage.com/news/");
     expect(result.link).toBe("https://adage.com/news/");
@@ -21,9 +15,9 @@ describe("adAgeNews scraper", () => {
     expect(result.entries).toHaveLength(2);
   });
 
-  it("extracts title, description, image and publication date", async () => {
+  it("extracts title, description, image and publication date", () => {
     const now = new Date("2026-04-08T12:00:00Z");
-    const result = await parse(createResponse(), now);
+    const result = parse(html, now);
 
     expect(result.entries[0]).toEqual({
       datetime: new Date("2026-04-08T10:00:00.000Z"),
@@ -44,16 +38,16 @@ describe("adAgeNews scraper", () => {
     });
   });
 
-  it("drops invalid and future entries", async () => {
+  it("drops invalid and future entries", () => {
     const now = new Date("2026-04-08T12:00:00Z");
-    const result = await parse(createResponse(), now);
+    const result = parse(html, now);
 
     const links = result.entries.map((entry) => entry.link);
     expect(links).not.toContain("https://adage.com/future-story/");
     expect(links).not.toContain("https://adage.com/missing-headline/");
   });
 
-  it("keeps stories with malformed optional fields", async () => {
+  it("keeps stories with malformed optional fields", () => {
     const contentCache = {
       "story-feed-sections": {
         main: {
@@ -73,10 +67,10 @@ describe("adAgeNews scraper", () => {
         },
       },
     };
-    const response = new Response(
+    const result = parse(
       `<script>Fusion.contentCache=${JSON.stringify(contentCache)};Fusion.lastModified=0;</script>`,
+      new Date("2026-01-01T00:00:00Z"),
     );
-    const result = await parse(response, new Date("2026-01-01T00:00:00Z"));
 
     expect(result.entries).toEqual([
       {
@@ -88,5 +82,9 @@ describe("adAgeNews scraper", () => {
         title: "Tolerant story",
       },
     ]);
+  });
+
+  it("fails without a content cache payload", () => {
+    expect(() => parse("<html></html>", new Date())).toThrow(AdAgeNewsError);
   });
 });

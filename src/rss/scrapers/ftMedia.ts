@@ -1,13 +1,17 @@
+import { Effect, Schema } from "effect";
+import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { decodeHtmlEntities, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { createProxiedFetch } from "../../proxiedFetch";
-import type { ProxiedFetchEnv } from "../../proxiedFetch";
 
 const BASE_URL = "https://www.ft.com/media";
 const FT_ORIGIN = "https://www.ft.com";
 const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
+
+class FtMediaError extends Schema.TaggedError<FtMediaError, { readonly brand: unique symbol }>()(
+  "FtMediaError",
+  { message: Schema.String },
+) {}
 
 function getAttribute(attributes: string, name: string): string | undefined {
   const escapedName = name.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
@@ -124,7 +128,7 @@ function findImage(chunk: string): string | undefined {
   return undefined;
 }
 
-function findStreamList(html: string): string {
+function findStreamList(html: string): string | undefined {
   for (const match of html.matchAll(/<ul\b([^>]*)>/gi)) {
     if (!/(?:^|\s)data-stream-list(?:\s|=|$)/i.test(match[1])) {
       continue;
@@ -141,7 +145,7 @@ function findStreamList(html: string): string {
     }
   }
 
-  throw new Error("Missing FT media stream");
+  return undefined;
 }
 
 function getStreamItems(streamList: string): Array<string> {
@@ -177,9 +181,20 @@ function parseStreamItem(chunk: string): RSSEntry | undefined {
   };
 }
 
+const missingStreamError = () => new FtMediaError({ message: "Missing FT media stream" });
+
 export function parse(html: string): RSSData {
+  const streamList = findStreamList(html);
+  if (streamList === undefined) {
+    throw missingStreamError();
+  }
+
+  return parseStreamList(streamList);
+}
+
+function parseStreamList(streamList: string): RSSData {
   const seenLinks = new Set<string>();
-  const entries = getStreamItems(findStreamList(html))
+  const entries = getStreamItems(streamList)
     .flatMap((chunk) => {
       const entry = parseStreamItem(chunk);
       if (!entry || seenLinks.has(entry.link)) {
@@ -201,39 +216,34 @@ export function parse(html: string): RSSData {
   };
 }
 
-function getRequestHeaders(): HeadersInit {
-  return {
-    Accept:
-      "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-    "Accept-Language": "en-GB,en;q=0.9",
-    Priority: "u=0, i",
-    "Sec-CH-UA": '"Chromium";v="146", "Not-A.Brand";v="24", "Google Chrome";v="146"',
-    "Sec-CH-UA-Mobile": "?0",
-    "Sec-CH-UA-Platform": '"macOS"',
-    "Sec-Fetch-Dest": "document",
-    "Sec-Fetch-Mode": "navigate",
-    "Sec-Fetch-Site": "none",
-    "Sec-Fetch-User": "?1",
-    "Upgrade-Insecure-Requests": "1",
-    "User-Agent": USER_AGENT,
-  };
-}
+const REQUEST_HEADERS = {
+  Accept:
+    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+  "Accept-Language": "en-GB,en;q=0.9",
+  Priority: "u=0, i",
+  "Sec-CH-UA": '"Chromium";v="146", "Not-A.Brand";v="24", "Google Chrome";v="146"',
+  "Sec-CH-UA-Mobile": "?0",
+  "Sec-CH-UA-Platform": '"macOS"',
+  "Sec-Fetch-Dest": "document",
+  "Sec-Fetch-Mode": "navigate",
+  "Sec-Fetch-Site": "none",
+  "Sec-Fetch-User": "?1",
+  "Upgrade-Insecure-Requests": "1",
+  "User-Agent": USER_AGENT,
+};
 
-export async function scrape(
-  env: ProxiedFetchEnv,
-  fetcher: typeof fetch = fetch,
-): Promise<RSSData> {
-  const response = await createProxiedFetch(env, fetcher)(BASE_URL, {
-    headers: getRequestHeaders(),
-  });
+export const get = Effect.gen(function* () {
+  const relay = yield* RelayHttpClient;
+  const response = yield* relay.get(BASE_URL, { headers: REQUEST_HEADERS });
 
-  if (!response.ok) {
-    throw new Error(`FT media request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new FtMediaError({ message: `FT media request failed: ${response.status}` });
   }
 
-  return parse(await response.text());
-}
+  const streamList = findStreamList(yield* response.text);
+  if (streamList === undefined) {
+    return yield* missingStreamError();
+  }
 
-export async function get(ctx: ScraperContext): Promise<RSSData> {
-  return scrape(ctx.env);
-}
+  return parseStreamList(streamList);
+});

@@ -1,4 +1,3 @@
-import type { ScraperContext } from "@rss/common";
 import type { RSSData } from "@rss/types";
 import {
   fetchRtpFinancialDocumentPage,
@@ -13,10 +12,8 @@ const CONFIG: RtpFinancialDocumentPageConfig = {
   title: "RTP – Relatório de serviço público",
 };
 
-export async function parse(response: Response): Promise<RSSData> {
-  return parseRtpFinancialDocumentPage(response, CONFIG);
+export async function parse(html: string): Promise<RSSData> {
+  return parseRtpFinancialDocumentPage(html, CONFIG);
 }
 
-export async function get(ctx: ScraperContext): Promise<RSSData> {
-  return fetchRtpFinancialDocumentPage(CONFIG, ctx);
-}
+export const get = fetchRtpFinancialDocumentPage(CONFIG);

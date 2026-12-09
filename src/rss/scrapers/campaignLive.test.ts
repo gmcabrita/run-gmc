@@ -1,25 +1,31 @@
-import { describe, expect, it } from "vitest";
-import { mergeEntries, parseBylineDate, parseSection, scrape } from "./campaignLive";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeTestLayer, runTest } from "../../testing";
+import {
+  CampaignLiveError,
+  get,
+  mergeEntries,
+  parseBylineDate,
+  parseSection,
+} from "./campaignLive";
 import html from "./__fixtures__/campaign-live-section.html";
 
-const relayEnv = {
+const relayLayer = makeTestLayer({
   HTTP_RELAY_TOKEN: "relay-token",
   HTTP_RELAY_URL: "https://relay.example.com/fetch",
-};
+});
 
-function createResponse(): Response {
-  return new Response(html, {
-    headers: { "Content-Type": "text/html" },
-  });
+function mockFetch(respond: () => Response) {
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async () => respond());
 }
 
-const failedFetcher: typeof fetch = async () => new Response(null, { status: 403 });
-
-const emptyFetcher: typeof fetch = async () => new Response("<html></html>");
-
 describe("campaignLive scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("parses article cards from a section page", async () => {
-    const entries = await parseSection(createResponse());
+    const entries = await parseSection(html);
 
     expect(entries).toEqual([
       {
@@ -73,14 +79,13 @@ describe("campaignLive scraper", () => {
   });
 
   it("requests the news section through the browser relay with the WhatsApp User-Agent", async () => {
-    const requests: Array<Request> = [];
-    const fetchFn: typeof fetch = async (input, init) => {
-      requests.push(new Request(input, init));
-      return createResponse();
-    };
+    const fetchSpy = mockFetch(
+      () => new Response(html, { headers: { "Content-Type": "text/html" } }),
+    );
 
-    const result = await scrape(relayEnv, fetchFn);
+    const result = await runTest(get, relayLayer);
 
+    const requests = fetchSpy.mock.calls.map(([input, init]) => new Request(input, init));
     expect(requests.map((request) => request.url)).toEqual([
       "https://relay.example.com/fetch/https://www.campaignlive.co.uk/news",
     ]);
@@ -92,13 +97,23 @@ describe("campaignLive scraper", () => {
   });
 
   it("reports sections without articles", async () => {
-    await expect(scrape(relayEnv, emptyFetcher)).rejects.toThrow(
+    mockFetch(() => new Response("<html></html>"));
+
+    const error = await runTest(Effect.flip(get), relayLayer);
+
+    expect(error).toBeInstanceOf(CampaignLiveError);
+    expect(error.message).toBe(
       "Campaign section has no articles: https://www.campaignlive.co.uk/news",
     );
   });
 
   it("reports failed requests", async () => {
-    await expect(scrape(relayEnv, failedFetcher)).rejects.toThrow(
+    mockFetch(() => new Response(null, { status: 403 }));
+
+    const error = await runTest(Effect.flip(get), relayLayer);
+
+    expect(error).toBeInstanceOf(CampaignLiveError);
+    expect(error.message).toBe(
       "Campaign request failed for https://www.campaignlive.co.uk/news: 403",
     );
   });

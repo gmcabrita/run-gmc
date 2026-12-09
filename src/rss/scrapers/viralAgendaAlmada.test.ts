@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { USERAGENT } from "@rss/common";
-import { parse, scrape } from "./viralAgendaAlmada";
+import { runTest } from "../../testing";
+import { ViralAgendaAlmadaError, get, parse } from "./viralAgendaAlmada";
 
 function encodeHtmlAttribute(value: string): string {
   return value
@@ -47,6 +49,10 @@ function createAjaxResponse(html: string, pageTotal: number): Response {
 }
 
 describe("viralAgendaAlmada scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("decodes and parses calendar data from event cards", () => {
     const result = parse(createCard(1_834_686));
 
@@ -87,7 +93,7 @@ describe("viralAgendaAlmada scraper", () => {
       createAjaxResponse(createPage(61, 2), 2),
     ];
 
-    const fetchFn: typeof fetch = async (input, init) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       requests.push({
         headers: new Headers(init?.headers),
         url: new Request(input).url,
@@ -98,9 +104,9 @@ describe("viralAgendaAlmada scraper", () => {
         throw new Error("Unexpected request");
       }
       return response;
-    };
+    });
 
-    const result = await scrape(fetchFn);
+    const result = await runTest(get);
 
     expect(result.entries).toHaveLength(62);
     expect(requests.map((request) => request.url)).toEqual([
@@ -116,17 +122,41 @@ describe("viralAgendaAlmada scraper", () => {
   it("limits scraping to 30 pages", async () => {
     let requestCount = 0;
 
-    const fetchFn: typeof fetch = async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
       const pageIndex = requestCount;
       requestCount += 1;
       const html = createPage(pageIndex * 30 + 1, 30);
 
       return pageIndex === 0 ? createHtmlResponse(html) : createAjaxResponse(html, 30);
-    };
+    });
 
-    const result = await scrape(fetchFn);
+    const result = await runTest(get);
 
     expect(requestCount).toBe(30);
     expect(result.entries).toHaveLength(900);
+  });
+
+  it("fails with the status and URL when a page request fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("Forbidden", { status: 403, statusText: "Forbidden" }),
+    );
+
+    const error = await runTest(Effect.flip(get));
+
+    expect(error).toBeInstanceOf(ViralAgendaAlmadaError);
+    expect(error.message).toBe(
+      "403: Forbidden - https://www.viralagenda.com/pt/setubal/almada?perpage=30",
+    );
+  });
+
+  it("fails on an invalid pagination response", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(createHtmlResponse(createPage(1, 30)))
+      .mockResolvedValueOnce(Response.json({ unexpected: true }));
+
+    const error = await runTest(Effect.flip(get));
+
+    expect(error).toBeInstanceOf(ViralAgendaAlmadaError);
+    expect(error.message).toBe("Invalid Viral Agenda pagination response");
   });
 });

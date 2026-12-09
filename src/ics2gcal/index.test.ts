@@ -1,6 +1,7 @@
-import { Hono } from "hono";
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { addIcs2GcalEndpoint, icsTextToGoogleCalendarUrl } from "./index";
+import { makeWorker } from "../worker";
+import { icsTextToGoogleCalendarUrl } from "./index";
 
 function googleUrlFrom(text: string): URL {
   const result = icsTextToGoogleCalendarUrl(text);
@@ -118,36 +119,31 @@ END:VCALENDAR`);
   });
 });
 
-describe("addIcs2GcalEndpoint", () => {
-  it("serves POST /ics2gcal as plaintext", async () => {
-    const app = new Hono<{ Bindings: Env }>();
-    addIcs2GcalEndpoint(app);
+function postIcs(body: string) {
+  return makeWorker(env).fetch(
+    new Request("https://run.gmcabrita.com/ics2gcal", { body, method: "POST" }),
+  );
+}
 
-    const response = await app.request("/ics2gcal", {
-      body: `BEGIN:VCALENDAR
+describe("POST /ics2gcal", () => {
+  it("serves POST /ics2gcal as plaintext", async () => {
+    const response = await postIcs(`BEGIN:VCALENDAR
 BEGIN:VEVENT
 SUMMARY:Coffee
 DTSTART:20260512T093000Z
 DTEND:20260512T100000Z
 END:VEVENT
-END:VCALENDAR`,
-      method: "POST",
-    });
+END:VCALENDAR`);
 
     expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("text/plain; charset=UTF-8");
     expect(await response.text()).toContain(
       "https://calendar.google.com/calendar/render?action=TEMPLATE&text=Coffee&dates=20260512T093000Z%2F20260512T100000Z",
     );
   });
 
   it("returns 400 for invalid ICS plaintext", async () => {
-    const app = new Hono<{ Bindings: Env }>();
-    addIcs2GcalEndpoint(app);
-
-    const response = await app.request("/ics2gcal", {
-      body: "BEGIN:VCALENDAR\nEND:VCALENDAR",
-      method: "POST",
-    });
+    const response = await postIcs("BEGIN:VCALENDAR\nEND:VCALENDAR");
 
     expect(response.status).toBe(400);
     expect(await response.text()).toBe("No VEVENT found in this ICS file.");

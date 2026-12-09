@@ -1,47 +1,52 @@
+import { Clock, Effect, Schema } from "effect";
+import { getJson } from "@platform/http";
 import { USERAGENT, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { array, looseObject, nullish, number, parse as parseValibot, string } from "valibot";
-import type { InferOutput } from "valibot";
 
 const BASE_URL = "https://store.epicgames.com/en-US/free-games";
 const API_URL =
   "https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions?locale=en-US&country=PT&allowCountries=PT";
 
-const CatalogMappingSchema = looseObject({
-  pageSlug: string(),
-  pageType: string(),
+const CatalogMappingSchema = Schema.Struct({
+  pageSlug: Schema.String,
+  pageType: Schema.String,
 });
-const PromotionalOfferSchema = looseObject({
-  discountSetting: looseObject({ discountPercentage: number() }),
-  endDate: string(),
-  startDate: string(),
+const PromotionalOfferSchema = Schema.Struct({
+  discountSetting: Schema.Struct({ discountPercentage: Schema.Finite }),
+  endDate: Schema.String,
+  startDate: Schema.String,
 });
-const EpicDesktopFreeGamesPayloadSchema = looseObject({
-  data: looseObject({
-    Catalog: looseObject({
-      searchStore: looseObject({
-        elements: array(
-          looseObject({
-            catalogNs: nullish(
-              looseObject({
-                mappings: nullish(array(CatalogMappingSchema)),
-                offerMappings: nullish(array(CatalogMappingSchema)),
-              }),
+const EpicDesktopFreeGamesPayloadSchema = Schema.Struct({
+  data: Schema.Struct({
+    Catalog: Schema.Struct({
+      searchStore: Schema.Struct({
+        elements: Schema.Array(
+          Schema.Struct({
+            catalogNs: Schema.optional(
+              Schema.NullOr(
+                Schema.Struct({
+                  mappings: Schema.optional(Schema.NullOr(Schema.Array(CatalogMappingSchema))),
+                  offerMappings: Schema.optional(Schema.NullOr(Schema.Array(CatalogMappingSchema))),
+                }),
+              ),
             ),
-            categories: nullish(array(looseObject({ path: string() }))),
-            id: string(),
-            productSlug: nullish(string()),
-            promotions: nullish(
-              looseObject({
-                promotionalOffers: array(
-                  looseObject({
-                    promotionalOffers: array(PromotionalOfferSchema),
-                  }),
-                ),
-              }),
+            categories: Schema.optional(
+              Schema.NullOr(Schema.Array(Schema.Struct({ path: Schema.String }))),
             ),
-            title: string(),
+            id: Schema.String,
+            productSlug: Schema.optional(Schema.NullOr(Schema.String)),
+            promotions: Schema.optional(
+              Schema.NullOr(
+                Schema.Struct({
+                  promotionalOffers: Schema.Array(
+                    Schema.Struct({
+                      promotionalOffers: Schema.Array(PromotionalOfferSchema),
+                    }),
+                  ),
+                }),
+              ),
+            ),
+            title: Schema.String,
           }),
         ),
       }),
@@ -49,10 +54,10 @@ const EpicDesktopFreeGamesPayloadSchema = looseObject({
   }),
 });
 
-type EpicDesktopFreeGamesPayload = InferOutput<typeof EpicDesktopFreeGamesPayloadSchema>;
+type EpicDesktopFreeGamesPayload = typeof EpicDesktopFreeGamesPayloadSchema.Type;
 type EpicDesktopGame =
   EpicDesktopFreeGamesPayload["data"]["Catalog"]["searchStore"]["elements"][number];
-type PromotionalOffer = InferOutput<typeof PromotionalOfferSchema>;
+type PromotionalOffer = typeof PromotionalOfferSchema.Type;
 
 function getActivePromotionalOffer(
   game: EpicDesktopGame,
@@ -69,10 +74,7 @@ function getActivePromotionalOffer(
     });
 }
 
-export async function parse(
-  json: EpicDesktopFreeGamesPayload,
-  nowDate: Date = new Date(),
-): Promise<RSSData> {
+export function parse(json: EpicDesktopFreeGamesPayload, nowDate: Date = new Date()): RSSData {
   const entries: Array<RSSEntry> = json.data.Catalog.searchStore.elements
     .flatMap((game) => {
       const promotionalOffer = getActivePromotionalOffer(game, nowDate);
@@ -112,13 +114,10 @@ export async function parse(
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(API_URL, {
-    headers: {
-      "user-agent": USERAGENT,
-    },
+export const get = Effect.gen(function* () {
+  const json = yield* getJson(EpicDesktopFreeGamesPayloadSchema)(API_URL, {
+    headers: { "user-agent": USERAGENT },
   });
-
-  const json = parseValibot(EpicDesktopFreeGamesPayloadSchema, await response.json());
-  return parse(json);
-}
+  const now = yield* Clock.currentTimeMillis;
+  return parse(json, new Date(now));
+});

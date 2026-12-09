@@ -1,3 +1,7 @@
+import { Cause, Effect, Exit, Schema } from "effect";
+import { HttpBody, HttpClient } from "effect/http";
+import { XCacheKv } from "@platform/Kv";
+import { WorkerEnv } from "@platform/WorkerEnv";
 import { buildXApiHeaders, getDefaultCredentials } from "./credentials";
 import type { XCredentials } from "./credentials";
 
@@ -25,7 +29,7 @@ export type BlocklistTargetList = {
 };
 
 export type BlocklistSource = {
-  fetchTargets: (env: Env) => Promise<BlocklistTargetList>;
+  fetchTargets: Effect.Effect<BlocklistTargetList, Error, HttpClient.HttpClient | WorkerEnv>;
   name: string;
 };
 
@@ -79,12 +83,15 @@ const X_BLOCKLIST_MIN_NOT_FOUND_FOR_ALERT = 5;
 const X_SCREEN_NAME_PATTERN = /^[A-Za-z0-9_]{1,15}$/;
 const X_USER_ID_PATTERN = /^\d{1,20}$/;
 
-export class XRateLimitedError extends Error {
-  constructor(url: string) {
-    super(`X rate limited ${url}`);
-    this.name = "XRateLimitedError";
-  }
-}
+export class XRateLimitedError extends Schema.TaggedError<
+  XRateLimitedError,
+  { readonly brand: unique symbol }
+>()("XRateLimitedError", { message: Schema.String }) {}
+
+export class XBlocklistError extends Schema.TaggedError<
+  XBlocklistError,
+  { readonly brand: unique symbol }
+>()("XBlocklistError", { message: Schema.String }) {}
 
 export function parseScreenName(value: string): BlocklistTarget | undefined {
   const screenName = value.trim().replace(/^@/, "");
@@ -166,13 +173,13 @@ export function buildModerationRequestBody(target: BlocklistTarget): URLSearchPa
 
 type ModerationOutcome = "done" | "notFound";
 
-async function postModeration(
+const postModeration = Effect.fn("x.blocklist.postModeration")(function* (
   credentials: XCredentials,
   endpoint: XModerationEndpoint,
   target: BlocklistTarget,
-): Promise<ModerationOutcome> {
-  const response = await fetch(endpoint.url, {
-    body: buildModerationRequestBody(target),
+) {
+  const response = yield* HttpClient.post(endpoint.url, {
+    body: HttpBody.urlParams(buildModerationRequestBody(target)),
     headers: buildXApiHeaders(credentials, {
       "content-type": "application/x-www-form-urlencoded",
       origin: "https://x.com",
@@ -181,34 +188,35 @@ async function postModeration(
       "user-agent": X_BROWSER_USER_AGENT,
       "x-client-transaction-id": endpoint.transactionId,
     }),
-    method: "POST",
   });
 
   if (response.status === 429) {
-    throw new XRateLimitedError(endpoint.url);
+    return yield* new XRateLimitedError({ message: `X rate limited ${endpoint.url}` });
   }
   // X returns 404 (code 34) for accounts that do not exist. Retrying them each day only
   // uses up rate limit. X also returns the same 404 when it rejects the request,
   // for example a request with a User-Agent that is not a browser. See `isLikelyRejectedByX`.
   if (response.status === 404) {
-    return "notFound";
+    return "notFound" satisfies ModerationOutcome;
   }
-  if (!response.ok) {
-    const body = (await response.text()).slice(0, 500);
-    throw new Error(`X ${endpoint.url} returned HTTP ${response.status}: ${body}`);
+  if (response.status < 200 || response.status >= 300) {
+    const body = (yield* response.text).slice(0, 500);
+    return yield* new XBlocklistError({
+      message: `X ${endpoint.url} returned HTTP ${response.status}: ${body}`,
+    });
   }
-  return "done";
-}
+  return "done" satisfies ModerationOutcome;
+});
 
-export async function muteAndBlockXUser(
+export const muteAndBlockXUser = Effect.fn("x.blocklist.muteAndBlockXUser")(function* (
   credentials: XCredentials,
   target: BlocklistTarget,
-): Promise<ModerationOutcome> {
-  if ((await postModeration(credentials, X_MUTE_ENDPOINT, target)) === "notFound") {
-    return "notFound";
+) {
+  if ((yield* postModeration(credentials, X_MUTE_ENDPOINT, target)) === "notFound") {
+    return "notFound" satisfies ModerationOutcome;
   }
-  return postModeration(credentials, X_BLOCK_ENDPOINT, target);
-}
+  return yield* postModeration(credentials, X_BLOCK_ENDPOINT, target);
+});
 
 export type XBlocklistAccount = {
   credentials: XCredentials;
@@ -259,77 +267,75 @@ export function getErrorMessages(error: Error): Array<string> {
   });
 }
 
-async function listCachedBlocklistKeys(kv: KVNamespace, prefix: string): Promise<Set<string>> {
-  const keys = new Set<string>();
-  let cursor: string | undefined;
-  while (true) {
-    const page = await kv.list({ cursor, prefix });
-    for (const { name } of page.keys) {
-      keys.add(name.slice(prefix.length));
-    }
-    if (page.list_complete) {
-      return keys;
-    }
-    cursor = page.cursor;
-  }
-}
+// A thrown or failed source, target, or account is kept as an `Error` so it can be
+// the cause of the error that names it.
+const toError = (cause: Cause.Cause<unknown>): Error => {
+  const error = Cause.squash(cause);
+  return error instanceof Error ? error : new Error(String(error));
+};
 
-function sleep(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
-}
-
-async function fetchBlocklistTargets(env: Env, sources: ReadonlyArray<BlocklistSource>) {
+const fetchBlocklistTargets = Effect.fnUntraced(function* (
+  sources: ReadonlyArray<BlocklistSource>,
+) {
   const errors: Array<Error> = [];
   const invalid: Array<string> = [];
   const targets: Array<BlocklistTarget> = [];
   for (const source of sources) {
-    try {
-      const list = await source.fetchTargets(env);
-      targets.push(...list.targets);
-      invalid.push(...list.invalid.map((entry) => `${source.name}: ${entry}`));
-    } catch (error) {
-      errors.push(new Error(`X blocklist source "${source.name}" failed`, { cause: error }));
+    const exit = yield* Effect.exit(source.fetchTargets);
+    if (Exit.isSuccess(exit)) {
+      targets.push(...exit.value.targets);
+      invalid.push(...exit.value.invalid.map((entry) => `${source.name}: ${entry}`));
+    } else {
+      errors.push(
+        new Error(`X blocklist source "${source.name}" failed`, { cause: toError(exit.cause) }),
+      );
     }
   }
   return { errors, invalid, targets };
-}
+});
 
 type BlocklistRunOptions = { delayMs?: number; limit?: number };
 
-async function runXBlocklistForAccount(
-  kv: KVNamespace,
+const runXBlocklistForAccount = Effect.fnUntraced(function* (
   account: XBlocklistAccount,
   targets: ReadonlyArray<BlocklistTarget>,
   { delayMs, limit }: Required<BlocklistRunOptions>,
-): Promise<{ errors: Array<Error>; result: BlocklistAccountResult }> {
+) {
+  const kv = yield* XCacheKv;
   const prefix = getBlocklistCachePrefix(account);
-  const cachedKeys = await listCachedBlocklistKeys(kv, prefix);
+  const cachedKeys = new Set((yield* kv.listKeys(prefix)).map((name) => name.slice(prefix.length)));
   const { deferred, pending } = selectPendingTargets(targets, cachedKeys, limit);
   const result: BlocklistAccountResult = { deferred, done: [], notFound: [] };
   const errors: Array<Error> = [];
 
   for (const [index, target] of pending.entries()) {
     if (index > 0 && delayMs > 0) {
-      await sleep(delayMs);
+      yield* Effect.sleep(delayMs);
     }
     const key = getBlocklistTargetKey(target);
-    try {
-      const outcome = await muteAndBlockXUser(account.credentials, target);
-      await kv.put(`${prefix}${key}`, outcome, { expirationTtl: getBlocklistCacheTtlSeconds() });
-      result[outcome].push(key);
-    } catch (error) {
-      errors.push(
-        new Error(`X blocklist target "${key}" failed for account "${account.name}"`, {
-          cause: error,
-        }),
-      );
-      if (error instanceof XRateLimitedError) {
-        // More requests would also get 429. Leave the remaining targets for the next run.
-        result.deferred += pending.length - index - 1;
-        break;
-      }
+    const exit = yield* Effect.exit(
+      Effect.gen(function* () {
+        const outcome = yield* muteAndBlockXUser(account.credentials, target);
+        yield* kv.put(`${prefix}${key}`, outcome, {
+          expirationTtl: getBlocklistCacheTtlSeconds(),
+        });
+        return outcome;
+      }),
+    );
+    if (Exit.isSuccess(exit)) {
+      result[exit.value].push(key);
+      continue;
+    }
+    const error = toError(exit.cause);
+    errors.push(
+      new Error(`X blocklist target "${key}" failed for account "${account.name}"`, {
+        cause: error,
+      }),
+    );
+    if (error instanceof XRateLimitedError) {
+      // More requests would also get 429. Leave the remaining targets for the next run.
+      result.deferred += pending.length - index - 1;
+      break;
     }
   }
 
@@ -342,34 +348,29 @@ async function runXBlocklistForAccount(
   }
 
   return { errors, result };
-}
+});
 
 // A failure in one source, account, or target does not stop the others. All
-// failures are thrown together at the end so the run fails and Sentry reports
-// every failure.
-export async function runXBlocklist(
-  env: Env,
+// failures fail the run together at the end so Sentry reports every failure.
+export const runXBlocklist = Effect.fn("x.blocklist.run")(function* (
   sources: ReadonlyArray<BlocklistSource>,
-  accounts: ReadonlyArray<XBlocklistAccount> = getDefaultBlocklistAccounts(env),
+  accounts?: ReadonlyArray<XBlocklistAccount>,
   {
     delayMs = X_BLOCKLIST_DELAY_BETWEEN_TARGETS_MS,
     limit = X_BLOCKLIST_MAX_TARGETS_PER_RUN,
   }: BlocklistRunOptions = {},
-): Promise<BlocklistRunResult> {
-  const { errors, invalid, targets } = await fetchBlocklistTargets(env, sources);
+) {
+  const { errors, invalid, targets } = yield* fetchBlocklistTargets(sources);
   const results: Record<string, BlocklistAccountResult> = {};
 
-  for (const account of accounts) {
-    const run = await runXBlocklistForAccount(env.RUN_GMC_X_CACHE_KV, account, targets, {
-      delayMs,
-      limit,
-    });
+  for (const account of accounts ?? getDefaultBlocklistAccounts(yield* WorkerEnv)) {
+    const run = yield* runXBlocklistForAccount(account, targets, { delayMs, limit });
     results[account.name] = run.result;
     errors.push(...run.errors);
   }
 
   if (errors.length > 0) {
-    throw new AggregateError(errors, `${errors.length} X blocklist error(s)`);
+    return yield* Effect.fail(new AggregateError(errors, `${errors.length} X blocklist error(s)`));
   }
-  return { accounts: results, invalid };
-}
+  return { accounts: results, invalid } satisfies BlocklistRunResult;
+});

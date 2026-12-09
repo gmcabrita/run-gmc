@@ -3,8 +3,8 @@ import { parse } from "./imagensDeMarca";
 import json from "./__fixtures__/imagens-de-marca.json";
 
 describe("imagensDeMarca parser", () => {
-  it("parses posts from JSON", async () => {
-    const result = await parse(json);
+  it("parses posts from JSON", () => {
+    const result = parse(json);
 
     expect(result.id).toBe("https://www.imagensdemarca.pt/");
     expect(result.link).toBe("https://www.imagensdemarca.pt/");
@@ -13,8 +13,8 @@ describe("imagensDeMarca parser", () => {
     expect(result.entries.length).toBeGreaterThan(0);
   });
 
-  it("extracts all required fields from entries", async () => {
-    const result = await parse(json);
+  it("extracts all required fields from entries", () => {
+    const result = parse(json);
 
     for (const entry of result.entries) {
       expect(entry.id).toBeTruthy();
@@ -25,8 +25,8 @@ describe("imagensDeMarca parser", () => {
     }
   });
 
-  it("excludes posts with invalid publication dates", async () => {
-    const result = await parse({
+  it("excludes posts with invalid publication dates", () => {
+    const result = parse({
       items: [
         {
           _slug: { all: "invalid-date" },

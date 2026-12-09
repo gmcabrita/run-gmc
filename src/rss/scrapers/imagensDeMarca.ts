@@ -1,31 +1,30 @@
+import { Clock, Effect, Schema } from "effect";
+import { HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 import { USERAGENT, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { array, looseObject, nullish, parse as parseValibot, string } from "valibot";
-import type { InferOutput } from "valibot";
 
 const BASE_URL = "https://www.imagensdemarca.pt/";
 const API_URL = "https://repeater.bondlayer.com/fetch";
 
-const ImageValueSchema = looseObject({ all: string() });
-const ImagensDeMarcaPayloadSchema = looseObject({
-  items: array(
-    looseObject({
-      _slug: looseObject({ all: string() }),
-      _title: looseObject({ all: string() }),
-      datetime_cB1vB7YcXz: nullish(string()),
-      id: string(),
-      image_cHyPyUtO1f: nullish(ImageValueSchema),
-      image_crJeRfSWfz: nullish(ImageValueSchema),
-      image_cSyfYQnEab: nullish(ImageValueSchema),
+const ImageValueSchema = Schema.Struct({ all: Schema.String });
+const OptionalImageValueSchema = Schema.optional(Schema.NullOr(ImageValueSchema));
+const ImagensDeMarcaPayloadSchema = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      _slug: Schema.Struct({ all: Schema.String }),
+      _title: Schema.Struct({ all: Schema.String }),
+      datetime_cB1vB7YcXz: Schema.optional(Schema.NullOr(Schema.String)),
+      id: Schema.String,
+      image_cHyPyUtO1f: OptionalImageValueSchema,
+      image_crJeRfSWfz: OptionalImageValueSchema,
+      image_cSyfYQnEab: OptionalImageValueSchema,
     }),
   ),
 });
 
-type ImagensDeMarcaPayload = InferOutput<typeof ImagensDeMarcaPayloadSchema>;
+type ImagensDeMarcaPayload = typeof ImagensDeMarcaPayloadSchema.Type;
 
-export async function parse(json: ImagensDeMarcaPayload): Promise<RSSData> {
-  const now = new Date();
+export function parse(json: ImagensDeMarcaPayload, now: Date = new Date()): RSSData {
   const entries: Array<RSSEntry> = json.items
     .flatMap((post) => {
       const publishedAt = post.datetime_cB1vB7YcXz;
@@ -65,37 +64,35 @@ export async function parse(json: ImagensDeMarcaPayload): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(API_URL, {
-    body: JSON.stringify({
-      locale: "pt",
-      projectId: "nb1nraet4m",
-      repeater: {
-        collection: "cS1WZNnN6W",
-        filters: [],
-        limit: { enabled: false, end: "", start: "0" },
-        page: 1,
-        pagination: {
-          enabled: true,
-          marginPagesDisplayed: 0,
-          pageRangeDisplayed: 6,
-          perPage: "100",
-        },
-        userSorts: {
-          attr: "datetime_cB1vB7YcXz",
-          direction: "desc",
-          origin: "filters",
-        },
-      },
-      target: "production",
-    }),
-    headers: {
-      "Content-Type": "application/json",
-      "user-agent": USERAGENT,
+const REQUEST_BODY = {
+  locale: "pt",
+  projectId: "nb1nraet4m",
+  repeater: {
+    collection: "cS1WZNnN6W",
+    filters: [],
+    limit: { enabled: false, end: "", start: "0" },
+    page: 1,
+    pagination: {
+      enabled: true,
+      marginPagesDisplayed: 0,
+      pageRangeDisplayed: 6,
+      perPage: "100",
     },
-    method: "POST",
-  });
+    userSorts: {
+      attr: "datetime_cB1vB7YcXz",
+      direction: "desc",
+      origin: "filters",
+    },
+  },
+  target: "production",
+};
 
-  const json = parseValibot(ImagensDeMarcaPayloadSchema, await response.json());
-  return parse(json);
-}
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.post(API_URL, {
+    body: HttpBody.jsonUnsafe(REQUEST_BODY),
+    headers: { "user-agent": USERAGENT },
+  });
+  const json = yield* HttpClientResponse.schemaBodyJson(ImagensDeMarcaPayloadSchema)(response);
+  const now = yield* Clock.currentTimeMillis;
+  return parse(json, new Date(now));
+});

@@ -4,11 +4,7 @@ import html from "./__fixtures__/azerpas-blog.html";
 
 describe("azerpasBlog scraper", () => {
   it("parses blog posts from HTML", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.id).toBe("https://blog.azerpas.com/");
     expect(result.link).toBe("https://blog.azerpas.com/");
@@ -29,11 +25,7 @@ describe("azerpasBlog scraper", () => {
   });
 
   it("keeps external post links", async () => {
-    const response = new Response(html, {
-      headers: { "Content-Type": "text/html" },
-    });
-
-    const result = await parse(response);
+    const result = await parse(html);
 
     expect(result.entries[1]).toMatchObject({
       id: "https://datadome.co/threat-research/how-chromes-new-ai-web-apis-enable-hardware-fingerprinting/",

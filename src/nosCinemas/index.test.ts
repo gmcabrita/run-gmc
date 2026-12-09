@@ -1,4 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { assert, it as effectIt } from "@effect/vitest";
+import { Cause, Effect, Fiber } from "effect";
+import { HttpClientError, HttpClientRequest } from "effect/http";
+import { TestClock } from "effect/testing";
+import { env } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../testing";
 import {
   buildNosCinemasEmail,
   decodeNosCinemasBody,
@@ -9,10 +15,13 @@ import {
   getNosCinemasSearchUrl,
   isNosCinemasUpstreamServiceError,
   isRetryableNosCinemasFailure,
+  NosCinemasRequestError,
   parseNosCinemasMovieSessions,
   parseNosCinemasSearchResults,
   retryNosCinemasRequest,
+  sendNosCinemasSessionsForWatches,
 } from "./index";
+import type { NosCinemasRequestFailure } from "./index";
 import sessionsJson from "./__fixtures__/dune-sessions.json";
 import searchJson from "./__fixtures__/dune-search.json";
 
@@ -192,69 +201,83 @@ describe("nosCinemas email", () => {
   });
 });
 
-const noSleep = async () => {};
+const failAttempts = (failure: NosCinemasRequestFailure, failingAttempts = Infinity) => {
+  let attempts = 0;
+  const request = Effect.suspend(() => {
+    attempts++;
+    return attempts <= failingAttempts ? Effect.fail(failure) : Effect.succeed("ok");
+  });
+  return { attempts: () => attempts, request };
+};
+
+const requestError = (status: number) =>
+  new NosCinemasRequestError({ message: `failed with ${status}`, status, url: "https://x" });
+
+const transportError = new HttpClientError.HttpClientError({
+  reason: new HttpClientError.TransportError({
+    cause: new TypeError("fetch failed"),
+    request: HttpClientRequest.get("https://x"),
+  }),
+});
 
 describe("nosCinemas request retries", () => {
-  it("retries timeouts with exponential backoff and returns the first success", async () => {
-    const delays: Array<number> = [];
-    let attempts = 0;
-    const result = await retryNosCinemasRequest(
-      async () => {
-        attempts++;
-        if (attempts < 3) {
-          throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
-        }
-        return "ok";
-      },
-      {
-        sleep: async (ms) => {
-          delays.push(ms);
-        },
-      },
-    );
-    expect(result).toBe("ok");
-    expect(attempts).toBe(3);
-    expect(delays).toEqual([1000, 2000]);
-  });
+  effectIt.effect("retries timeouts with exponential backoff and returns the first success", () =>
+    Effect.gen(function* () {
+      const { attempts, request } = failAttempts(new Cause.TimeoutError(), 2);
+      const fiber = yield* retryNosCinemasRequest(request).pipe(Effect.forkChild);
 
-  it("rethrows after the retry budget is spent", async () => {
-    let attempts = 0;
-    await expect(
-      retryNosCinemasRequest(
-        async () => {
-          attempts++;
-          throw new TypeError("fetch failed");
-        },
-        { retryCount: 2, sleep: noSleep },
-      ),
-    ).rejects.toThrow("fetch failed");
-    expect(attempts).toBe(3);
-  });
+      yield* TestClock.adjust("999 millis");
+      assert.strictEqual(attempts(), 1);
+      yield* TestClock.adjust("1 millis");
+      assert.strictEqual(attempts(), 2);
+      yield* TestClock.adjust("1999 millis");
+      assert.strictEqual(attempts(), 2);
+      yield* TestClock.adjust("1 millis");
 
-  it("does not retry non transient errors", async () => {
-    let attempts = 0;
-    await expect(
-      retryNosCinemasRequest(
-        async () => {
-          attempts++;
-          throw new Error("bad json");
-        },
-        { sleep: noSleep },
-      ),
-    ).rejects.toThrow("bad json");
-    expect(attempts).toBe(1);
-  });
+      assert.strictEqual(yield* Fiber.join(fiber), "ok");
+      assert.strictEqual(attempts(), 3);
+    }),
+  );
+
+  effectIt.effect("fails with the last error after the retry budget is spent", () =>
+    Effect.gen(function* () {
+      const { attempts, request } = failAttempts(transportError);
+      const fiber = yield* retryNosCinemasRequest(request, { retryCount: 2 }).pipe(
+        Effect.flip,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 minute");
+
+      assert.strictEqual(yield* Fiber.join(fiber), transportError);
+      assert.strictEqual(attempts(), 3);
+    }),
+  );
+
+  effectIt.effect("does not retry non transient errors", () =>
+    Effect.gen(function* () {
+      const notFound = requestError(404);
+      const { attempts, request } = failAttempts(notFound);
+
+      assert.strictEqual(yield* Effect.flip(retryNosCinemasRequest(request)), notFound);
+      assert.strictEqual(attempts(), 1);
+    }),
+  );
 
   it("classifies failures", () => {
-    expect(isRetryableNosCinemasFailure({ name: "TimeoutError" })).toBe(true);
-    expect(isRetryableNosCinemasFailure({ name: "TypeError" })).toBe(true);
-    expect(isRetryableNosCinemasFailure({ name: "Error" })).toBe(false);
-    expect(isRetryableNosCinemasFailure({ name: "NosCinemasRequestError", status: 503 })).toBe(
-      true,
-    );
-    expect(isRetryableNosCinemasFailure({ name: "NosCinemasRequestError", status: 404 })).toBe(
-      false,
-    );
+    expect(isRetryableNosCinemasFailure(new Cause.TimeoutError())).toBe(true);
+    expect(isRetryableNosCinemasFailure(transportError)).toBe(true);
+    expect(
+      isRetryableNosCinemasFailure(
+        new HttpClientError.HttpClientError({
+          reason: new HttpClientError.InvalidUrlError({
+            request: HttpClientRequest.get("https://x"),
+          }),
+        }),
+      ),
+    ).toBe(false);
+    expect(isRetryableNosCinemasFailure(requestError(503))).toBe(true);
+    expect(isRetryableNosCinemasFailure(requestError(429))).toBe(true);
+    expect(isRetryableNosCinemasFailure(requestError(404))).toBe(false);
   });
 });
 
@@ -278,5 +301,71 @@ describe("nosCinemas upstream service error", () => {
         JSON.stringify({ errorCode: "NOK-404", status: "NOK" }),
       ),
     ).toBe(false);
+  });
+});
+
+describe("sendNosCinemasSessionsForWatches", () => {
+  const AGGREGATE_ID = "0f091424-58c7-4949-b17a-9d3b06c64069";
+  const OTHER_AGGREGATE_ID = "11111111-58c7-4949-b17a-9d3b06c64069";
+  const watch = { date: ["2026-12-15"], keyword: "dune", venue: ["colombo"] };
+
+  beforeEach(async () => {
+    const { keys } = await env.RUN_GMC_EMAIL_IDEMPOTENCY_KV.list({ prefix: "nos-cinemas-" });
+    await Promise.all(keys.map(({ name }) => env.RUN_GMC_EMAIL_IDEMPOTENCY_KV.delete(name)));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function mockNosCinemas(sessionsResponse: () => Response) {
+    return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(new Request(input).url);
+      if (url.pathname.includes("searchresults")) {
+        return Response.json(searchJson);
+      }
+      if (url.pathname.startsWith("/filmes/")) {
+        const id = url.pathname.includes("imax") ? OTHER_AGGREGATE_ID : AGGREGATE_ID;
+        return new Response(`<div data-aggregateformatnumber="${id}"></div>`);
+      }
+      if (url.searchParams.get("aggregateMovieId") === AGGREGATE_ID) {
+        return sessionsResponse();
+      }
+      return Response.json(
+        { errorCode: "NOK-500", errorMessage: "Upstream service error", status: "NOK" },
+        { status: 502 },
+      );
+    });
+  }
+
+  it("emails the matched sessions once and treats the upstream 502 as no sessions", async () => {
+    mockNosCinemas(() => Response.json(sessionsJson));
+
+    const [result] = await runTest(sendNosCinemasSessionsForWatches([watch]));
+    expect(result.sent).toBe(true);
+    expect(result.matches.map((match) => match.movie)).toEqual([
+      {
+        aggregateFormatNumber: AGGREGATE_ID,
+        title: "Dune - Duna: Parte Três",
+        url: "https://www.cinemas.nos.pt/filmes/dune---duna--parte-tres-",
+      },
+    ]);
+    expect(result.matches[0].sessions).toHaveLength(4);
+
+    const [again] = await runTest(sendNosCinemasSessionsForWatches([watch]));
+    expect(again.sent).toBe(false);
+  });
+
+  it("reports each failed watch by keyword", async () => {
+    mockNosCinemas(() => new Response("not found", { status: 404 }));
+
+    await expect(
+      runTest(sendNosCinemasSessionsForWatches([watch, { keyword: "other" }])),
+    ).rejects.toMatchObject({
+      errors: [
+        { message: 'NOS Cinemas watch "dune" failed' },
+        { message: 'NOS Cinemas watch "other" failed' },
+      ],
+    });
   });
 });

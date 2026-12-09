@@ -1,5 +1,6 @@
+import { Effect, Option, Schema } from "effect";
+import { HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const BASE_URL = "https://www.ccb.pt/eventos/";
@@ -125,7 +126,7 @@ function buildEntry(card: CCBCard): RSSEntry {
   };
 }
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const cards: Array<CCBCard> = [];
   let currentTag = "";
 
@@ -236,7 +237,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  const transformed = rewriter.transform(response);
+  const transformed = rewriter.transform(new Response(html));
   if (transformed.body === null) {
     throw new Error("Missing response body");
   }
@@ -258,21 +259,32 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(AJAX_URL, {
-    body: new URLSearchParams({
+export class CcbEventosError extends Schema.TaggedError<
+  CcbEventosError,
+  { readonly brand: unique symbol }
+>()("CcbEventosError", { message: Schema.String }) {}
+
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.post(AJAX_URL, {
+    body: HttpBody.urlParams({
       action: "ccbfilter",
       sortby: "cronologica",
     }),
     headers: {
       "user-agent": USERAGENT,
     },
-    method: "POST",
   });
 
-  if (!response.ok) {
-    throw new Error(`${response.status}: ${response.statusText} - ${AJAX_URL}`);
+  if (response.status < 200 || response.status >= 300) {
+    const statusText = Option.match(HttpClientResponse.toWeb(response), {
+      onNone: () => "",
+      onSome: (web) => web.statusText,
+    });
+    return yield* new CcbEventosError({
+      message: `${response.status}: ${statusText} - ${AJAX_URL}`,
+    });
   }
 
-  return parse(response);
-}
+  const html = yield* response.text;
+  return yield* Effect.promise(() => parse(html));
+}).pipe(Effect.withSpan("ccbEventos.get"));

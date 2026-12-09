@@ -1,7 +1,8 @@
-import { ValiError } from "valibot";
-import { describe, expect, it } from "vitest";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../../testing";
 import html from "./__fixtures__/colossus-articles.html";
-import { parse, scrape } from "./colossusArticles";
+import { ColossusArticlesError, get, parse } from "./colossusArticles";
 
 const AJAX_URL = "https://colossus.com/wp/wp-admin/admin-ajax.php";
 
@@ -15,11 +16,15 @@ function createAjaxResponse(): Response {
   });
 }
 
-const failedFetcher: typeof fetch = async () => new Response(null, { status: 503 });
-const unsuccessfulFetcher: typeof fetch = async () =>
-  Response.json({ data: { html }, success: false });
+function mockFetch(respond: () => Response) {
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async () => respond());
+}
 
 describe("colossusArticles scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("parses Colossus article cards", async () => {
     const result = await parse(html);
 
@@ -50,14 +55,11 @@ describe("colossusArticles scraper", () => {
   });
 
   it("requests the first 35 reviews as multipart form data", async () => {
-    const requests: Array<Request> = [];
-    const fetchFn: typeof fetch = async (input, init) => {
-      requests.push(new Request(input, init));
-      return createAjaxResponse();
-    };
+    const fetchSpy = mockFetch(createAjaxResponse);
 
-    const result = await scrape(fetchFn);
+    const result = await runTest(get);
 
+    const requests = fetchSpy.mock.calls.map((args) => new Request(...args));
     expect(requests).toHaveLength(1);
     const request = requests[0];
     expect(request?.url).toBe(AJAX_URL);
@@ -76,10 +78,19 @@ describe("colossusArticles scraper", () => {
   });
 
   it("reports failed requests", async () => {
-    await expect(scrape(failedFetcher)).rejects.toThrow("Colossus articles request failed: 503");
+    mockFetch(() => new Response(null, { status: 503 }));
+
+    const error = await runTest(Effect.flip(get));
+
+    expect(error).toBeInstanceOf(ColossusArticlesError);
+    expect(error.message).toBe("Colossus articles request failed: 503");
   });
 
   it("rejects unsuccessful API payloads", async () => {
-    await expect(scrape(unsuccessfulFetcher)).rejects.toBeInstanceOf(ValiError);
+    mockFetch(() => Response.json({ data: { html }, success: false }));
+
+    const error = await runTest(Effect.flip(get));
+
+    expect(error._tag).toBe("SchemaError");
   });
 });

@@ -2,15 +2,9 @@ import { describe, it, expect } from "vitest";
 import { parse } from "./mfeMediaForEuropeDocuments";
 import html from "./__fixtures__/mfe-media-for-europe-documents.html";
 
-function createResponse() {
-  return new Response(html, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
-
 describe("mfeMediaForEuropeDocuments scraper", () => {
   it("parses document cards from the first page", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.id).toBe("https://www.mfemediaforeurope.com/view/document_search/en?pageIndex=1");
     expect(result.link).toBe(
@@ -23,7 +17,7 @@ describe("mfeMediaForEuropeDocuments scraper", () => {
   });
 
   it("parses relative pdf links and datetimes", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     const firstEntry = result.entries[0];
     expect(firstEntry.id).toBe(
@@ -43,7 +37,7 @@ describe("mfeMediaForEuropeDocuments scraper", () => {
   });
 
   it("ignores cards without a downloadable document", async () => {
-    const result = await parse(createResponse());
+    const result = await parse(html);
 
     expect(result.entries.map((entry) => entry.title)).not.toContain("INVALID CARD WITHOUT PDF");
   });

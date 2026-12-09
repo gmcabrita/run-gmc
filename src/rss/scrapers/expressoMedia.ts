@@ -1,33 +1,31 @@
+import { Effect, Option, Schema } from "effect";
+import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { decodeHtmlEntities, isValidRSSEntry, USERAGENT } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { createProxiedFetch } from "../../proxiedFetch";
-import type { ProxiedFetch, ProxiedFetchEnv } from "../../proxiedFetch";
-import {
-  array,
-  fallback,
-  looseObject,
-  nullish,
-  picklist,
-  safeParse,
-  string,
-  unknown,
-} from "valibot";
-import type { InferOutput } from "valibot";
 
 const SITE_ORIGIN = "https://expresso.pt";
 const BASE_URL = `${SITE_ORIGIN}/media-comunicacao`;
 const API_URL =
   "https://expresso.pt/api/gs/expresso/v1/molecule/feed?categories=%2Fmedia-comunicacao&category=media-comunicacao&contentTypes=ARTICLE%2CSTREAM%2CNEWSLETTER%2CVIDEO&limit=20";
 
-const OptionalTextSchema = fallback(nullish(string()), undefined);
-const ExpressoPictureSchema = looseObject({
+class ExpressoMediaError extends Schema.TaggedError<
+  ExpressoMediaError,
+  { readonly brand: unique symbol }
+>()("ExpressoMediaError", { message: Schema.String }) {}
+
+const ignoreInvalid = <S extends Schema.Top>(schema: S) =>
+  Schema.optional(Schema.NullOr(schema)).pipe(
+    Schema.catchDecoding(() => Effect.succeedSome(undefined)),
+  );
+
+const OptionalTextSchema = ignoreInvalid(Schema.String);
+const ExpressoPictureSchema = Schema.Struct({
   urlLandscape: OptionalTextSchema,
   urlOriginal: OptionalTextSchema,
   urlThumbnail: OptionalTextSchema,
 });
-const OptionalExpressoPictureSchema = fallback(nullish(ExpressoPictureSchema), undefined);
-const ExpressoContentSchema = looseObject({
+const OptionalExpressoPictureSchema = ignoreInvalid(ExpressoPictureSchema);
+const ExpressoContentSchema = Schema.Struct({
   code: OptionalTextSchema,
   headlineTitle: OptionalTextSchema,
   lastModifiedDate: OptionalTextSchema,
@@ -37,16 +35,19 @@ const ExpressoContentSchema = looseObject({
   publishedDate: OptionalTextSchema,
   tickerDescription: OptionalTextSchema,
   title: OptionalTextSchema,
-  type: picklist(["ARTICLE", "STREAM", "NEWSLETTER", "VIDEO"]),
+  type: Schema.Literals(["ARTICLE", "STREAM", "NEWSLETTER", "VIDEO"]),
   uuid: OptionalTextSchema,
 });
-const ExpressoApiPayloadSchema = looseObject({
-  contents: array(unknown()),
+const ExpressoApiPayloadSchema = Schema.Struct({
+  contents: Schema.Array(Schema.Unknown),
 });
 
-export type ExpressoApiPayload = InferOutput<typeof ExpressoApiPayloadSchema>;
-type ExpressoContent = InferOutput<typeof ExpressoContentSchema>;
-type ExpressoPicture = InferOutput<typeof ExpressoPictureSchema>;
+const decodeExpressoContent = Schema.decodeUnknownOption(ExpressoContentSchema);
+const decodeExpressoApiPayload = Schema.decodeUnknownOption(ExpressoApiPayloadSchema);
+
+export type ExpressoApiPayload = typeof ExpressoApiPayloadSchema.Type;
+type ExpressoContent = typeof ExpressoContentSchema.Type;
+type ExpressoPicture = typeof ExpressoPictureSchema.Type;
 
 interface ExpressoEntry {
   datetime?: Date;
@@ -116,18 +117,14 @@ function parseContent(content: ExpressoContent): ExpressoEntry | undefined {
 }
 
 export function parse(payload: ExpressoApiPayload): RSSData {
-  const payloadResult = safeParse(ExpressoApiPayloadSchema, payload);
-  const contents = payloadResult.success ? payloadResult.output.contents : [];
+  const contents = Option.match(decodeExpressoApiPayload(payload), {
+    onNone: () => [],
+    onSome: (decoded) => decoded.contents,
+  });
   const entries: Array<RSSEntry> = contents
-    .flatMap((content) => {
-      const contentResult = safeParse(ExpressoContentSchema, content);
-      if (!contentResult.success) {
-        return [];
-      }
-
-      const entry = parseContent(contentResult.output);
-      return entry ? [entry] : [];
-    })
+    .flatMap((content) =>
+      Option.toArray(decodeExpressoContent(content).pipe(Option.flatMapNullishOr(parseContent))),
+    )
     .filter(isValidRSSEntry);
 
   return {
@@ -140,26 +137,22 @@ export function parse(payload: ExpressoApiPayload): RSSData {
   };
 }
 
-export async function scrapeMediaApi(
-  env: ProxiedFetchEnv,
-  relayFetcher: ProxiedFetch = fetch,
-): Promise<RSSData> {
-  const response = await createProxiedFetch(env, relayFetcher)(API_URL, {
+export const get = Effect.gen(function* () {
+  const relay = yield* RelayHttpClient;
+  const response = yield* relay.get(API_URL, {
     headers: {
       accept: "application/json, text/plain, */*",
-      Referer: `${BASE_URL}/`,
+      referer: `${BASE_URL}/`,
       "user-agent": USERAGENT,
     },
   });
 
-  if (!response.ok) {
-    throw new Error(`Expresso media request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new ExpressoMediaError({
+      message: `Expresso media request failed: ${response.status}`,
+    });
   }
 
-  const payloadResult = safeParse(ExpressoApiPayloadSchema, await response.json());
-  return parse(payloadResult.success ? payloadResult.output : EMPTY_EXPRESSO_PAYLOAD);
-}
-
-export async function get(ctx: ScraperContext): Promise<RSSData> {
-  return scrapeMediaApi(ctx.env);
-}
+  const payload = decodeExpressoApiPayload(yield* response.json);
+  return parse(Option.getOrElse(payload, () => EMPTY_EXPRESSO_PAYLOAD));
+});

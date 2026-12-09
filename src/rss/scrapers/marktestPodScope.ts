@@ -1,8 +1,9 @@
+import { Effect } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, isValidRSSEntry, consume } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const entries: Array<RSSEntry> = [];
   let currentTitle = "";
   let currentDate = "";
@@ -24,7 +25,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  await consume(rewriter.transform(response).body);
+  await consume(rewriter.transform(new Response(html)).body);
 
   const title = currentTitle.trim().replaceAll(/\s+/g, " ");
   if (title && currentDate) {
@@ -50,14 +51,9 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch("https://www.marktest.com/pod_scope", {
-    headers: {
-      "Content-Type": "text/html",
-      "User-Agent": USERAGENT,
-    },
-    redirect: "follow",
-  });
-
-  return parse(response);
-}
+export const get = getText("https://www.marktest.com/pod_scope", {
+  headers: {
+    "Content-Type": "text/html",
+    "User-Agent": USERAGENT,
+  },
+}).pipe(Effect.flatMap((html) => Effect.promise(() => parse(html))));

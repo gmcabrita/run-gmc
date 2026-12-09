@@ -1,5 +1,6 @@
+import { Effect, Schema } from "effect";
+import { HttpClient } from "effect/http";
 import { USERAGENT, decodeHtmlEntities, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const BASE_URL = "https://www.wsj.com/business/media";
@@ -119,21 +120,24 @@ export function parse(xml: string): RSSData {
   };
 }
 
-export async function scrape(fetcher: typeof fetch = fetch): Promise<RSSData> {
-  const response = await fetcher(FEED_URL, {
+export class WsjBusinessMediaError extends Schema.TaggedError<
+  WsjBusinessMediaError,
+  { readonly brand: unique symbol }
+>()("WsjBusinessMediaError", { message: Schema.String }) {}
+
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.get(FEED_URL, {
     headers: {
       Accept: "application/rss+xml, application/xml;q=0.9",
       "User-Agent": USERAGENT,
     },
   });
 
-  if (!response.ok) {
-    throw new Error(`WSJ Business RSS request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new WsjBusinessMediaError({
+      message: `WSJ Business RSS request failed: ${response.status}`,
+    });
   }
 
-  return parse(await response.text());
-}
-
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  return scrape();
-}
+  return parse(yield* response.text);
+}).pipe(Effect.withSpan("wsjBusinessMedia.get"));

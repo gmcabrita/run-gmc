@@ -1,18 +1,17 @@
-import { USERAGENT, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
+import { Clock, Effect, Option, Schema } from "effect";
+import { HttpClient } from "effect/http";
+import { USERAGENT, isValidRSSEntry, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { array, fallback, looseObject, nullish, safeParse, string, unknown } from "valibot";
-import type { InferOutput } from "valibot";
 
 const SITE_URL = "https://www.bbc.co.uk";
 const BASE_URL = "https://www.bbc.co.uk/mediacentre/latestnews";
 const API_URL =
   "https://corporate.api.bbci.co.uk/api/search/ipages-live/_search?sort=originalDate:desc&q=projectId.keyword:ipages-media-centre%20AND%20(tags.id.keyword:Latest_News%20OR%20tags.fileId.keyword:Latest_News)&size=25&from=0";
 
-const OptionalTextSchema = fallback(nullish(string()), undefined);
-const BbcArticlePayloadSchema = looseObject({
+const OptionalTextSchema = lenientOptional(Schema.String);
+const BbcArticlePayloadSchema = Schema.Struct({
   _id: OptionalTextSchema,
-  _source: looseObject({
+  _source: Schema.Struct({
     description: OptionalTextSchema,
     fullUrl: OptionalTextSchema,
     imageUrl: OptionalTextSchema,
@@ -22,14 +21,21 @@ const BbcArticlePayloadSchema = looseObject({
     url: OptionalTextSchema,
   }),
 });
-const BbcApiPayloadSchema = looseObject({
-  hits: looseObject({
-    hits: array(unknown()),
+const BbcApiPayloadSchema = Schema.Struct({
+  hits: Schema.Struct({
+    hits: Schema.Array(Schema.Unknown),
   }),
 });
 
-export type BbcApiPayload = InferOutput<typeof BbcApiPayloadSchema>;
-type BbcArticlePayload = InferOutput<typeof BbcArticlePayloadSchema>;
+const decodeApiPayload = Schema.decodeUnknownOption(BbcApiPayloadSchema);
+const decodeArticlePayload = Schema.decodeUnknownOption(BbcArticlePayloadSchema);
+
+type BbcArticlePayload = typeof BbcArticlePayloadSchema.Type;
+
+class BbcMediaCentreError extends Schema.TaggedError<
+  BbcMediaCentreError,
+  { readonly brand: unique symbol }
+>()("BbcMediaCentreError", { message: Schema.String }) {}
 
 interface BbcMediaCentreArticle {
   description?: string;
@@ -39,8 +45,6 @@ interface BbcMediaCentreArticle {
   publishedAt?: Date;
   title?: string;
 }
-
-const EMPTY_BBC_PAYLOAD = { hits: { hits: [] } } satisfies BbcApiPayload;
 
 function normalizeOptionalText(value: string | null | undefined): string | undefined {
   return value && value.length > 0 ? value : undefined;
@@ -111,25 +115,24 @@ function parseArticle(payload: BbcArticlePayload): BbcMediaCentreArticle | undef
   };
 }
 
-function readArticles(payload: BbcApiPayload): Array<BbcMediaCentreArticle> {
-  const payloadResult = safeParse(BbcApiPayloadSchema, payload);
-  if (!payloadResult.success) {
-    return [];
-  }
-
-  return payloadResult.output.hits.hits.flatMap((article) => {
-    const articleResult = safeParse(BbcArticlePayloadSchema, article);
-    if (!articleResult.success) {
-      return [];
-    }
-
-    const parsedArticle = parseArticle(articleResult.output);
-    return parsedArticle ? [parsedArticle] : [];
+function readArticles(payload: unknown): Array<BbcMediaCentreArticle> {
+  return Option.match(decodeApiPayload(payload), {
+    onNone: () => [],
+    onSome: ({ hits }) =>
+      hits.hits.flatMap((article) =>
+        Option.match(decodeArticlePayload(article), {
+          onNone: () => [],
+          onSome: (articlePayload) => {
+            const parsedArticle = parseArticle(articlePayload);
+            return parsedArticle ? [parsedArticle] : [];
+          },
+        }),
+      ),
   });
 }
 
-export function parse(payload: BbcApiPayload): RSSData {
-  const now = new Date();
+// A payload that is not the expected shape yields an empty feed.
+export function parse(payload: unknown, now = new Date()): RSSData {
   const entries: Array<RSSEntry> = readArticles(payload)
     .filter((article) => !article.publishedAt || article.publishedAt <= now)
     .map((article) => {
@@ -156,18 +159,20 @@ export function parse(payload: BbcApiPayload): RSSData {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(API_URL, {
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.get(API_URL, {
     headers: {
       accept: "application/json, text/plain, */*",
       "user-agent": USERAGENT,
     },
   });
 
-  if (!response.ok) {
-    throw new Error(`BBC Media Centre request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new BbcMediaCentreError({
+      message: `BBC Media Centre request failed: ${response.status}`,
+    });
   }
 
-  const payloadResult = safeParse(BbcApiPayloadSchema, await response.json());
-  return parse(payloadResult.success ? payloadResult.output : EMPTY_BBC_PAYLOAD);
-}
+  const payload = yield* response.json;
+  return parse(payload, new Date(yield* Clock.currentTimeMillis));
+});

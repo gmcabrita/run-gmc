@@ -2,15 +2,9 @@ import { describe, expect, it } from "vitest";
 import html from "./__fixtures__/rtp-conselho-geral-independente.html";
 import { parse } from "./rtpConselhoGeralIndependente";
 
-function createResponse(value: string) {
-  return new Response(value, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
-
 describe("RTP Conselho Geral Independente scraper", () => {
   it("parses only links under EM DESTAQUE", async () => {
-    const result = await parse(createResponse(html));
+    const result = await parse(html);
 
     expect(result.id).toBe(
       "https://media.rtp.pt/empresa/orgaos-sociais/conselho-geral-independente/",

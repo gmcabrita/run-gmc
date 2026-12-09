@@ -1,76 +1,73 @@
-import { USERAGENT, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
+import { Clock, Effect, Option, Schema } from "effect";
+import { RelayHttpClient } from "@platform/RelayHttpClient";
+import { USERAGENT, isValidRSSEntry, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { array, fallback, looseObject, nullish, record, safeParse, string, unknown } from "valibot";
-import type { InferOutput } from "valibot";
-import { createProxiedFetch } from "../../proxiedFetch";
 
 const BASE_URL = "https://adage.com/news/";
 const SITE_ORIGIN = "https://adage.com";
 const CONTENT_CACHE_PATTERN = /Fusion\.contentCache=(\{[\s\S]*?\});Fusion\./;
 
-const OptionalTextSchema = fallback(nullish(string()), undefined);
-const JsonRecordSchema = record(string(), unknown());
-const StoryFeedSectionSchema = looseObject({
-  data: nullish(
-    looseObject({
-      content_elements: nullish(array(unknown())),
-    }),
-  ),
-});
-const AdAgeEntrySchema = looseObject({
-  canonical_url: OptionalTextSchema,
-  description: fallback(nullish(looseObject({ basic: OptionalTextSchema })), undefined),
-  display_date: OptionalTextSchema,
-  first_publish_date: OptionalTextSchema,
-  headlines: fallback(nullish(looseObject({ basic: OptionalTextSchema })), undefined),
-  promo_items: fallback(
-    nullish(
-      looseObject({
-        basic: fallback(nullish(looseObject({ url: OptionalTextSchema })), undefined),
+const JsonRecordSchema = Schema.Record(Schema.String, Schema.Unknown);
+const StoryFeedSectionSchema = Schema.Struct({
+  data: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        content_elements: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
       }),
     ),
-    undefined,
+  ),
+});
+const OptionalTextSchema = lenientOptional(Schema.NullOr(Schema.String));
+const AdAgeEntrySchema = Schema.Struct({
+  canonical_url: OptionalTextSchema,
+  description: lenientOptional(Schema.NullOr(Schema.Struct({ basic: OptionalTextSchema }))),
+  display_date: OptionalTextSchema,
+  first_publish_date: OptionalTextSchema,
+  headlines: lenientOptional(Schema.NullOr(Schema.Struct({ basic: OptionalTextSchema }))),
+  promo_items: lenientOptional(
+    Schema.NullOr(
+      Schema.Struct({
+        basic: lenientOptional(Schema.NullOr(Schema.Struct({ url: OptionalTextSchema }))),
+      }),
+    ),
   ),
   publish_date: OptionalTextSchema,
   website_url: OptionalTextSchema,
-  websites: fallback(
-    nullish(
-      looseObject({
-        adage: fallback(
-          nullish(
-            looseObject({
-              website_url: OptionalTextSchema,
-            }),
-          ),
-          undefined,
-        ),
+  websites: lenientOptional(
+    Schema.NullOr(
+      Schema.Struct({
+        adage: lenientOptional(Schema.NullOr(Schema.Struct({ website_url: OptionalTextSchema }))),
       }),
     ),
-    undefined,
   ),
 });
 
-type AdAgeContentCache = InferOutput<typeof JsonRecordSchema>;
-type AdAgeEntry = InferOutput<typeof AdAgeEntrySchema>;
+const decodeJsonRecord = Schema.decodeUnknownOption(JsonRecordSchema);
+const decodeStoryFeedSection = Schema.decodeUnknownOption(StoryFeedSectionSchema);
+const decodeAdAgeEntry = Schema.decodeUnknownOption(AdAgeEntrySchema);
+const decodeContentCache = Schema.decodeUnknownOption(Schema.fromJsonString(JsonRecordSchema));
+
+type AdAgeContentCache = typeof JsonRecordSchema.Type;
+type AdAgeEntry = typeof AdAgeEntrySchema.Type;
+
+export class AdAgeNewsError extends Schema.TaggedError<
+  AdAgeNewsError,
+  { readonly brand: unique symbol }
+>()("AdAgeNewsError", { message: Schema.String }) {}
 
 function getEntries(cache: AdAgeContentCache): Array<AdAgeEntry> {
-  const sectionsResult = safeParse(JsonRecordSchema, cache["story-feed-sections"]);
-  if (!sectionsResult.success) {
+  const sections = decodeJsonRecord(cache["story-feed-sections"]);
+  if (Option.isNone(sections)) {
     return [];
   }
 
-  return Object.values(sectionsResult.output).flatMap((section) => {
-    const sectionResult = safeParse(StoryFeedSectionSchema, section);
-    if (!sectionResult.success) {
-      return [];
-    }
-
-    return (sectionResult.output.data?.content_elements ?? []).flatMap((entry) => {
-      const entryResult = safeParse(AdAgeEntrySchema, entry);
-      return entryResult.success ? [entryResult.output] : [];
-    });
-  });
+  return Object.values(sections.value).flatMap((section) =>
+    Option.match(decodeStoryFeedSection(section), {
+      onNone: () => [],
+      onSome: ({ data }) =>
+        (data?.content_elements ?? []).flatMap((entry) => Option.toArray(decodeAdAgeEntry(entry))),
+    }),
+  );
 }
 
 function getEntryLink(entry: AdAgeEntry): string | undefined {
@@ -110,19 +107,17 @@ function parseContentCache(html: string): AdAgeContentCache {
   const match = html.match(CONTENT_CACHE_PATTERN);
   const contentCache = match?.[1];
   if (!contentCache) {
-    throw new Error("Missing Fusion.contentCache payload");
+    throw new AdAgeNewsError({ message: "Missing Fusion.contentCache payload" });
   }
 
-  const result = safeParse(JsonRecordSchema, JSON.parse(contentCache));
-  if (!result.success) {
-    throw new Error("Invalid Fusion.contentCache payload");
-  }
-
-  return result.output;
+  return Option.getOrThrowWith(
+    decodeContentCache(contentCache),
+    () => new AdAgeNewsError({ message: "Invalid Fusion.contentCache payload" }),
+  );
 }
 
-export async function parse(response: Response, now: Date = new Date()): Promise<RSSData> {
-  const html = await response.text();
+// Throws `AdAgeNewsError` when the page has no readable content cache.
+export function parse(html: string, now: Date): RSSData {
   const contentCache = parseContentCache(html);
 
   const entries: Array<RSSEntry> = getEntries(contentCache)
@@ -158,13 +153,20 @@ export async function parse(response: Response, now: Date = new Date()): Promise
   };
 }
 
-export async function get(ctx: ScraperContext): Promise<RSSData> {
-  const response = await createProxiedFetch(ctx.env)(BASE_URL, {
+export const get = Effect.gen(function* () {
+  const relay = yield* RelayHttpClient;
+  const response = yield* relay.get(BASE_URL, {
     headers: {
       accept: "text/html",
       "user-agent": USERAGENT,
     },
   });
+  const html = yield* response.text;
+  const now = new Date(yield* Clock.currentTimeMillis);
 
-  return parse(response);
-}
+  return yield* Effect.try({
+    catch: (error) =>
+      error instanceof AdAgeNewsError ? error : new AdAgeNewsError({ message: String(error) }),
+    try: () => parse(html, now),
+  });
+}).pipe(Effect.withSpan("adAgeNews.get"));

@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeTestLayer, runTest } from "../testing";
 import json from "./scrapers/__fixtures__/berserk.json";
-import { buildMangaDexFeedUrl, parseMangaDexFeed } from "./mangaDex";
+import {
+  MangaDexError,
+  buildMangaDexFeedUrl,
+  getMangaDexFeed,
+  parseMangaDexFeed,
+} from "./mangaDex";
 import type { MangaDexFeedConfig } from "./mangaDex";
 
 const config = {
@@ -78,5 +85,41 @@ describe("parseMangaDexFeed", () => {
       id: "chapter-id",
       title: "Berserk — Chapter 7 — Unknown scanlation group",
     });
+  });
+});
+
+describe("getMangaDexFeed", () => {
+  const relayLayer = makeTestLayer({
+    HTTP_RELAY_TOKEN: "relay-token",
+    HTTP_RELAY_URL: "https://relay.example.com/fetch",
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("requests the feed through the relay in plain mode", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json(json));
+
+    const result = await runTest(getMangaDexFeed(config), relayLayer);
+
+    const request = new Request(...(fetchSpy.mock.calls[0] ?? [""]));
+    expect(request.url).toBe(`https://relay.example.com/fetch/${buildMangaDexFeedUrl(config)}`);
+    expect(request.headers.get("x-relay-client")).toBe("plain");
+    expect(request.headers.get("accept-language")).toBe("en");
+    expect(result.entries).toHaveLength(2);
+  });
+
+  it("fails on unsuccessful responses", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(null, { status: 403 }),
+    );
+
+    const error = await runTest(Effect.flip(getMangaDexFeed(config)), relayLayer);
+
+    expect(error).toBeInstanceOf(MangaDexError);
+    expect(error.message).toBe("MangaDex request failed: 403");
   });
 });

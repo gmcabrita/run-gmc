@@ -1,5 +1,6 @@
-import type { Hono } from "hono";
-import { idempotentSendEmail } from "@email";
+import { Cause, Effect, Exit, Schema } from "effect";
+import { HttpClient } from "effect/http";
+import { Mailer } from "@email";
 import { USERAGENT, consume, decodeHtmlEntities } from "@rss/common";
 import { parse as parseCinecartazPassatempos } from "../rss/scrapers/cinecartaz";
 
@@ -16,9 +17,7 @@ export type CinecartazQuestionStatus = {
   title: string;
 };
 
-export async function parseCinecartazQuestionPage(
-  response: Response,
-): Promise<CinecartazQuestionStatus> {
+export async function parseCinecartazQuestionPage(html: string): Promise<CinecartazQuestionStatus> {
   let title = "";
   let description = "";
 
@@ -45,7 +44,7 @@ export async function parseCinecartazQuestionPage(
       },
     });
 
-  await consume(rewriter.transform(response).body);
+  await consume(rewriter.transform(new Response(html)).body);
 
   const normalizedDescription = decodeHtmlEntities(description)
     .replaceAll(NO_BREAK_SPACE, " ")
@@ -89,60 +88,63 @@ export function buildCinecartazQuestionEmail(url: string, status: CinecartazQues
   };
 }
 
-async function fetchCinecartazPage(url: string): Promise<Response> {
-  const response = await fetch(url, {
+export class CinecartazQuestionError extends Schema.TaggedError<
+  CinecartazQuestionError,
+  { readonly brand: unique symbol }
+>()("CinecartazQuestionError", { message: Schema.String }) {}
+
+const fetchCinecartazPage = Effect.fn("cinecartazQuestion.fetchPage")(function* (url: string) {
+  const response = yield* HttpClient.get(url, {
     headers: {
       "Content-Type": "text/html",
       "user-agent": USERAGENT,
     },
   });
-  if (!response.ok) {
-    throw new Error(`Cinecartaz page ${url} returned ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new CinecartazQuestionError({
+      message: `Cinecartaz page ${url} returned ${response.status}`,
+    });
   }
-  return response;
-}
+  return yield* response.text;
+});
 
-async function checkCinecartazQuestion(env: Env, url: string) {
-  const status = await parseCinecartazQuestionPage(await fetchCinecartazPage(url));
+const checkCinecartazQuestion = Effect.fn("cinecartazQuestion.check")(function* (url: string) {
+  const html = yield* fetchCinecartazPage(url);
+  const status = yield* Effect.promise(() => parseCinecartazQuestionPage(html));
   let emailed = false;
   if (status.posted) {
-    emailed = await idempotentSendEmail(env, {
+    const mailer = yield* Mailer;
+    emailed = yield* mailer.sendIdempotent({
       ...buildCinecartazQuestionEmail(url, status),
       idempotencyKey: `cinecartaz-question-${url}`,
       to: NOTIFICATION_EMAIL,
     });
   }
   return { ...status, emailed, url };
-}
+});
 
-export async function sendCinecartazQuestionsByEmail(env: Env) {
+export const sendCinecartazQuestionsByEmail = Effect.gen(function* () {
   const results: Array<CinecartazQuestionStatus & { emailed: boolean; url: string }> = [];
   const errors: Array<unknown> = [];
   // Watch every passatempo currently listed on the passatempos page.
-  const passatempos = await parseCinecartazPassatempos(
-    await fetchCinecartazPage(CINECARTAZ_PASSATEMPOS_URL),
-  );
+  const listingHtml = yield* fetchCinecartazPage(CINECARTAZ_PASSATEMPOS_URL);
+  const passatempos = yield* Effect.promise(() => parseCinecartazPassatempos(listingHtml));
 
   for (const { link: url } of passatempos.entries) {
-    try {
-      results.push(await checkCinecartazQuestion(env, url));
-    } catch (error) {
+    const exit = yield* Effect.exit(checkCinecartazQuestion(url));
+    if (Exit.isSuccess(exit)) {
+      results.push(exit.value);
+    } else {
       // Check the other passatempos first, then report the failures.
-      errors.push(error);
+      errors.push(Cause.squash(exit.cause));
     }
   }
 
   if (errors.length > 0) {
-    throw new AggregateError(errors, "Some Cinecartaz passatempo checks failed");
+    return yield* Effect.fail(
+      new AggregateError(errors, "Some Cinecartaz passatempo checks failed"),
+    );
   }
 
   return results;
-}
-
-export function addCinecartazQuestionEndpoints(app: Hono<{ Bindings: Env }>): void {
-  app.get("/cinecartaz.sendPassatempoQuestionsByEmail", async (ctx) => {
-    return ctx.json(await sendCinecartazQuestionsByEmail(ctx.env), 200, {
-      "Content-Type": "application/json; charset=utf-8",
-    });
-  });
-}
+}).pipe(Effect.withSpan("cinecartazQuestion.sendQuestionsByEmail"));

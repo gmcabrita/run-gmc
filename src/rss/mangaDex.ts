@@ -1,9 +1,7 @@
-import { isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
+import { Effect, Option, Schema } from "effect";
+import { RelayHttpClient } from "@platform/RelayHttpClient";
+import { isValidRSSEntry, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
-import { array, fallback, looseObject, nullish, safeParse, string, unknown } from "valibot";
-import type { InferOutput } from "valibot";
-import { createProxiedFetch } from "../proxiedFetch";
 
 const MANGADEX_API_URL = "https://api.mangadex.org";
 const MANGADEX_SITE_URL = "https://mangadex.org";
@@ -29,32 +27,42 @@ export interface MangaDexFeedConfig {
   mangaTitle: string;
 }
 
-const OptionalTextSchema = fallback(nullish(string()), undefined);
-const MangaDexRelationshipSchema = looseObject({
-  attributes: looseObject({
-    name: string(),
+const OptionalTextSchema = lenientOptional(Schema.NullOr(Schema.String));
+const MangaDexRelationshipSchema = Schema.Struct({
+  attributes: Schema.Struct({
+    name: Schema.String,
   }),
-  type: string(),
+  type: Schema.String,
 });
-const MangaDexChapterPayloadSchema = looseObject({
-  attributes: looseObject({
+const MangaDexChapterPayloadSchema = Schema.Struct({
+  attributes: Schema.Struct({
     chapter: OptionalTextSchema,
     publishAt: OptionalTextSchema,
     title: OptionalTextSchema,
     volume: OptionalTextSchema,
   }),
-  id: string(),
-  relationships: array(unknown()),
+  id: Schema.String,
+  relationships: Schema.Array(Schema.Unknown),
 });
-const MangaDexFeedPayloadSchema = looseObject({
-  data: unknown(),
+const MangaDexFeedPayloadSchema = Schema.Struct({
+  data: Schema.Unknown,
 });
-const MangaDexFeedDataSchema = looseObject({
-  data: array(unknown()),
+const MangaDexFeedDataSchema = Schema.Struct({
+  data: Schema.Array(Schema.Unknown),
 });
 
-export type MangaDexFeedPayload = InferOutput<typeof MangaDexFeedPayloadSchema>;
-type MangaDexChapterPayload = InferOutput<typeof MangaDexChapterPayloadSchema>;
+const decodeRelationship = Schema.decodeUnknownOption(MangaDexRelationshipSchema);
+const decodeChapterPayload = Schema.decodeUnknownOption(MangaDexChapterPayloadSchema);
+const decodeFeedPayload = Schema.decodeUnknownOption(MangaDexFeedPayloadSchema);
+const decodeFeedData = Schema.decodeUnknownOption(MangaDexFeedDataSchema);
+
+export type MangaDexFeedPayload = typeof MangaDexFeedPayloadSchema.Type;
+type MangaDexChapterPayload = typeof MangaDexChapterPayloadSchema.Type;
+
+export class MangaDexError extends Schema.TaggedError<
+  MangaDexError,
+  { readonly brand: unique symbol }
+>()("MangaDexError", { message: Schema.String }) {}
 
 interface MangaDexChapter {
   chapter?: string;
@@ -92,12 +100,12 @@ function readChapter(payload: MangaDexChapterPayload): MangaDexChapter | undefin
     id,
     publishedAt: parseOptionalDate(payload.attributes.publishAt),
     scanlationGroups: payload.relationships.flatMap((relationship) => {
-      const result = safeParse(MangaDexRelationshipSchema, relationship);
-      if (!result.success || result.output.type !== "scanlation_group") {
+      const result = decodeRelationship(relationship);
+      if (Option.isNone(result) || result.value.type !== "scanlation_group") {
         return [];
       }
 
-      const name = normalizeOptionalText(result.output.attributes.name);
+      const name = normalizeOptionalText(result.value.attributes.name);
       return name ? [name] : [];
     }),
     title: normalizeOptionalText(payload.attributes.title),
@@ -106,18 +114,18 @@ function readChapter(payload: MangaDexChapterPayload): MangaDexChapter | undefin
 }
 
 function readChapters(payload: MangaDexFeedPayload): Array<MangaDexChapter> {
-  const feedResult = safeParse(MangaDexFeedDataSchema, payload);
-  if (!feedResult.success) {
+  const feed = decodeFeedData(payload);
+  if (Option.isNone(feed)) {
     return [];
   }
 
-  return feedResult.output.data.flatMap((chapter) => {
-    const chapterResult = safeParse(MangaDexChapterPayloadSchema, chapter);
-    if (!chapterResult.success) {
+  return feed.value.data.flatMap((chapter) => {
+    const chapterPayload = decodeChapterPayload(chapter);
+    if (Option.isNone(chapterPayload)) {
       return [];
     }
 
-    const parsedChapter = readChapter(chapterResult.output);
+    const parsedChapter = readChapter(chapterPayload.value);
     return parsedChapter ? [parsedChapter] : [];
   });
 }
@@ -196,27 +204,27 @@ export function parseMangaDexFeed(
   };
 }
 
-export async function getMangaDexFeed(
-  ctx: ScraperContext,
+export const getMangaDexFeed = Effect.fn("mangaDex.getFeed")(function* (
   config: MangaDexFeedConfig,
-): Promise<RSSData> {
-  const response = await createProxiedFetch(ctx.env)(buildMangaDexFeedUrl(config), {
+) {
+  const relay = yield* RelayHttpClient;
+  const response = yield* relay.get(buildMangaDexFeedUrl(config), {
     headers: {
-      Accept: "application/json",
-      "Accept-Language": config.language,
+      accept: "application/json",
+      "accept-language": config.language,
       // MangaDex returns 403 "Bot challenge not passed" to the relay's
       // browser fingerprint when no User-Agent is set. Plain mode passes.
-      "X-Relay-Client": "plain",
+      "x-relay-client": "plain",
     },
   });
 
-  if (!response.ok) {
-    throw new Error(`MangaDex request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new MangaDexError({ message: `MangaDex request failed: ${response.status}` });
   }
 
-  const payloadResult = safeParse(MangaDexFeedPayloadSchema, await response.json());
+  const payload = decodeFeedPayload(yield* response.json);
   return parseMangaDexFeed(
-    payloadResult.success ? payloadResult.output : EMPTY_MANGADEX_PAYLOAD,
+    Option.getOrElse(payload, () => EMPTY_MANGADEX_PAYLOAD),
     config,
   );
-}
+});

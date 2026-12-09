@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../../testing";
 import xml from "./__fixtures__/wsj-business-media.xml";
-import { parse, scrape } from "./wsjBusinessMedia";
-
-const failedFetcher: typeof fetch = async () => new Response(null, { status: 503 });
+import { WsjBusinessMediaError, get, parse } from "./wsjBusinessMedia";
 
 describe("wsjBusinessMedia scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("filters the WSJ Business feed to media article paths", () => {
     const result = parse(xml);
 
@@ -44,21 +48,25 @@ describe("wsjBusinessMedia scraper", () => {
   });
 
   it("fetches the public Dow Jones Business feed", async () => {
-    let feedRequest: Request | undefined;
-    const fetcher: typeof fetch = async (input, init) => {
-      feedRequest = new Request(input, init);
-      return new Response(xml);
-    };
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(xml));
 
-    const result = await scrape(fetcher);
+    const result = await runTest(get);
 
+    const [input, init] = fetchSpy.mock.calls[0];
+    const feedRequest = new Request(input, init);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(result.entries).toHaveLength(4);
-    expect(feedRequest?.url).toBe("https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness");
-    expect(feedRequest?.headers.get("Accept")).toContain("application/rss+xml");
+    expect(feedRequest.url).toBe("https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness");
+    expect(feedRequest.headers.get("Accept")).toContain("application/rss+xml");
   });
 
   it("rejects failed feed requests", async () => {
-    await expect(scrape(failedFetcher)).rejects.toThrow("WSJ Business RSS request failed: 503");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 503 }));
+
+    const error = await runTest(Effect.flip(get));
+
+    expect(error).toBeInstanceOf(WsjBusinessMediaError);
+    expect(error.message).toBe("WSJ Business RSS request failed: 503");
   });
 
   it("rejects invalid RSS documents", () => {

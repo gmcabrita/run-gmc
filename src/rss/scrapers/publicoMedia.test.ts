@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { parseApiResponse, scrapeMediaApi } from "./publicoMedia";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../../testing";
+import { PublicoMediaError, get, parseApiResponse } from "./publicoMedia";
 
 const API_URL = "https://www.publico.pt/api/list/media?page=1&size=20";
 
@@ -43,11 +45,11 @@ function createJsonResponse(json: PublicoApiFixturePayload) {
   });
 }
 
-function readFetchUrl(input: RequestInfo | URL): string {
-  return new Request(input).url;
-}
-
 describe("publicoMedia scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("parses API entries", () => {
     const result = parseApiResponse(apiResponse);
 
@@ -125,21 +127,13 @@ describe("publicoMedia scraper", () => {
   });
 
   it("fetches the Público media API", async () => {
-    const fetchCalls: Array<string> = [];
-    const fetchFn: typeof fetch = async (input) => {
-      const url = readFetchUrl(input);
-      fetchCalls.push(url);
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(createJsonResponse(apiResponse));
 
-      if (url === API_URL) {
-        return createJsonResponse(apiResponse);
-      }
+    const result = await runTest(get);
 
-      throw new Error(`Unexpected fetch: ${url}`);
-    };
-
-    const result = await scrapeMediaApi(fetchFn);
-
-    expect(fetchCalls).toEqual([API_URL]);
+    expect(fetchSpy.mock.calls.map(([input]) => new Request(input).url)).toEqual([API_URL]);
     expect(result.id).toBe("https://www.publico.pt/media");
     expect(result.link).toBe("https://www.publico.pt/media");
     expect(result.title).toBe("Público - Media");
@@ -149,5 +143,14 @@ describe("publicoMedia scraper", () => {
       "Chega vai ter de pagar 30 mil euros por falsa sondagem nas legislativas de 2025",
       'Story "sem descrição"',
     ]);
+  });
+
+  it("fails when the API request fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 500 }));
+
+    const error = await runTest(Effect.flip(get));
+
+    expect(error).toBeInstanceOf(PublicoMediaError);
+    expect(error.message).toBe("Público media request failed: 500");
   });
 });

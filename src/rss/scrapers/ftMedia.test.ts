@@ -1,15 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeTestLayer, runTest } from "../../testing";
 import html from "./__fixtures__/ft-media.html";
-import { parse, scrape } from "./ftMedia";
+import { get, parse } from "./ftMedia";
 
-const relayEnv = {
+const relayLayer = makeTestLayer({
   HTTP_RELAY_TOKEN: "relay-token",
   HTTP_RELAY_URL: "https://relay.example.com/fetch",
-};
-
-const failedFetcher: typeof fetch = async () => new Response("Forbidden", { status: 403 });
+});
 
 describe("ftMedia scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("parses only articles in the FT media stream", () => {
     const result = parse(html);
 
@@ -46,12 +49,12 @@ describe("ftMedia scraper", () => {
 
   it("fetches through the relay with browser navigation headers", async () => {
     let relayRequest: Request | undefined;
-    const fetcher: typeof fetch = async (input, init) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       relayRequest = new Request(input, init);
       return new Response(html);
-    };
+    });
 
-    const result = await scrape(relayEnv, fetcher);
+    const result = await runTest(get, relayLayer);
 
     expect(result.entries).toHaveLength(2);
     expect(relayRequest?.url).toBe("https://relay.example.com/fetch/https://www.ft.com/media");
@@ -62,7 +65,9 @@ describe("ftMedia scraper", () => {
   });
 
   it("reports FT request failures", async () => {
-    await expect(scrape(relayEnv, failedFetcher)).rejects.toThrow("FT media request failed: 403");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Forbidden", { status: 403 }));
+
+    await expect(runTest(get, relayLayer)).rejects.toThrow("FT media request failed: 403");
   });
 
   it("rejects pages without the media stream", () => {

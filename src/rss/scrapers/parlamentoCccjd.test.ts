@@ -1,7 +1,8 @@
+import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Hono } from "hono";
-import { addScrapedRssEndpoints } from "../scrapers";
-import { parseParlamentoCccjd } from "./parlamentoCccjd";
+import { makeTestLayer, runTest } from "../../testing";
+import { renderRssFeed } from "../render";
+import { ParlamentoCccjdError, getParlamentoCccjd, parseParlamentoCccjd } from "./parlamentoCccjd";
 import html from "./__fixtures__/parlamento-cccjd.html";
 
 const PAGE_URL = "https://www.parlamento.pt/sites/COM/XVIILeg/12CCCJD/Paginas/Default.aspx";
@@ -9,9 +10,10 @@ const relayEnv = {
   HTTP_RELAY_TOKEN: "relay-token",
   HTTP_RELAY_URL: "https://relay.example.com/fetch",
 };
+const relayLayer = makeTestLayer(relayEnv);
 
-function createParlamentoResponse(content = html): Response {
-  return new Response(content, { headers: { "Content-Type": "text/html" } });
+function createParlamentoResponse(): Response {
+  return new Response(html, { headers: { "Content-Type": "text/html" } });
 }
 
 function createParlamentoRow(href: string, title: string, date = "2026-09-01"): string {
@@ -27,7 +29,7 @@ afterEach(() => {
 
 describe("parlamentoCccjd scraper", () => {
   it("parses the activity sections from the captured homepage", async () => {
-    const result = await parseParlamentoCccjd(createParlamentoResponse());
+    const result = await parseParlamentoCccjd(html);
 
     expect(result).toMatchObject({
       id: PAGE_URL,
@@ -54,7 +56,7 @@ describe("parlamentoCccjd scraper", () => {
   });
 
   it("keeps relative detail links, source dates, entities, authors and status", async () => {
-    const { entries } = await parseParlamentoCccjd(createParlamentoResponse());
+    const { entries } = await parseParlamentoCccjd(html);
     const hearing = entries.find((entry) => entry.link.endsWith("DetalheAudicao.aspx?BID=180322"));
     expect(hearing).toMatchObject({
       datetime: new Date("2026-07-08T00:00:00Z"),
@@ -72,10 +74,8 @@ describe("parlamentoCccjd scraper", () => {
   });
 
   it("keeps the agenda ID when the encrypted PDF path changes", async () => {
-    const first = await parseParlamentoCccjd(createParlamentoResponse());
-    const second = await parseParlamentoCccjd(
-      createParlamentoResponse(html.replace(/Path=[^&]+/, "Path=changed")),
-    );
+    const first = await parseParlamentoCccjd(html);
+    const second = await parseParlamentoCccjd(html.replace(/Path=[^&]+/, "Path=changed"));
     expect(first.entries[0].id).toBe(second.entries[0].id);
     expect(first.entries[0].link).not.toBe(second.entries[0].link);
   });
@@ -85,9 +85,7 @@ describe("parlamentoCccjd scraper", () => {
       "/ActividadeParlamentar/Paginas/DetalhePeticao.aspx?BID=123",
       "  Cultura <em>&amp; comunicação</em>\n &lt;local&gt; ",
     );
-    const result = await parseParlamentoCccjd(
-      createParlamentoResponse(`<div id="Peticoes">${row}</div>`),
-    );
+    const result = await parseParlamentoCccjd(`<div id="Peticoes">${row}</div>`);
     expect(result.entries).toHaveLength(1);
     expect(result.entries[0].title).toBe("Petição: Cultura & comunicação <local>");
     expect(result.entries[0].text).toContain("Cultura &amp; comunicação &lt;local&gt;");
@@ -103,7 +101,7 @@ describe("parlamentoCccjd scraper", () => {
       ${valid}${valid}
       <a class="TextoRegular mais" href="/all">[ + ]</a>
     </div>`;
-    const result = await parseParlamentoCccjd(createParlamentoResponse(content));
+    const result = await parseParlamentoCccjd(content);
     expect(result.entries).toHaveLength(1);
     expect(result.entries[0].title).toBe("Iniciativa: Valid entry");
   });
@@ -112,24 +110,20 @@ describe("parlamentoCccjd scraper", () => {
     "omits an invalid source date: %s",
     async (date) => {
       const content = `<div id="Audicoes">${createParlamentoRow("/detail", "Hearing", date)}</div>`;
-      const result = await parseParlamentoCccjd(createParlamentoResponse(content));
+      const result = await parseParlamentoCccjd(content);
       expect(result.entries).toHaveLength(1);
       expect(result.entries[0].datetime).toBeUndefined();
     },
   );
 
   it("returns no entries when the sections are empty", async () => {
-    const result = await parseParlamentoCccjd(
-      createParlamentoResponse('<div id="Peticoes">Não existem petições.</div>'),
-    );
+    const result = await parseParlamentoCccjd('<div id="Peticoes">Não existem petições.</div>');
     expect(result.entries).toEqual([]);
   });
 
-  it("serves the registered RSS endpoint through the authenticated HTTP relay", async () => {
+  it("fetches the homepage through the authenticated HTTP relay", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(createParlamentoResponse());
-    const app = new Hono<{ Bindings: Env }>();
-    addScrapedRssEndpoints(app);
-    const response = await app.request("/rss.parlamentoCccjd", undefined, relayEnv);
+    const result = await runTest(getParlamentoCccjd, relayLayer);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [input, init] = fetchSpy.mock.calls[0];
     const request = new Request(input, init);
@@ -137,20 +131,15 @@ describe("parlamentoCccjd scraper", () => {
     expect(request.headers.get("authorization")).toBe("Bearer relay-token");
     expect(request.headers.get("accept")).toBe("text/html");
     expect(request.headers.get("user-agent")).toBeTruthy();
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Content-Type")).toBe("application/rss+xml; charset=utf-8");
-    const rss = await response.text();
+    const rss = renderRssFeed(result, "https://run.gmcabrita.com/rss.parlamentoCccjd", new Date());
     expect(rss).toContain("Agenda: 49 - Ordinária");
     expect(rss).toContain("Agendas, audições, audiências, iniciativas e petições");
   });
 
-  it("returns an error when the source request fails", async () => {
+  it("fails when the source request fails", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Unavailable", { status: 503 }));
-    const app = new Hono<{ Bindings: Env }>();
-    addScrapedRssEndpoints(app);
-    app.onError((error, ctx) => ctx.text(error.message, 502));
-    const response = await app.request("/rss.parlamentoCccjd", undefined, relayEnv);
-    expect(response.status).toBe(502);
-    expect(await response.text()).toBe("Parlamento CCCJD request failed: 503");
+    const error = await runTest(Effect.flip(getParlamentoCccjd), relayLayer);
+    expect(error).toBeInstanceOf(ParlamentoCccjdError);
+    expect(error.message).toBe("Parlamento CCCJD request failed: 503");
   });
 });

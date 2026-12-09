@@ -1,5 +1,6 @@
+import { Effect, Schema } from "effect";
+import { HttpClient } from "effect/http";
 import { USERAGENT, consume, decodeHtmlEntities, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const BASE_URL = "https://www.clubedacriatividade.pt/lista-de-noticias/";
@@ -50,7 +51,7 @@ export function parseCardDate([day, month, year]: Array<string>): Date | undefin
   return new Date(Date.UTC(yearNumber, monthNumber - 1, dayNumber));
 }
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const entries: Array<ClubeDaCriatividadeDraftEntry> = [];
 
   const rewriter = new HTMLRewriter()
@@ -103,7 +104,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  const transformed = rewriter.transform(response);
+  const transformed = rewriter.transform(new Response(html));
   if (!transformed.body) {
     throw new Error("Missing response body");
   }
@@ -132,17 +133,25 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(BASE_URL, {
+export class ClubeDaCriatividadeError extends Schema.TaggedError<
+  ClubeDaCriatividadeError,
+  { readonly brand: unique symbol }
+>()("ClubeDaCriatividadeError", { message: Schema.String }) {}
+
+export const get = Effect.gen(function* () {
+  const response = yield* HttpClient.get(BASE_URL, {
     headers: {
       accept: "text/html",
       "user-agent": USERAGENT,
     },
   });
 
-  if (!response.ok) {
-    throw new Error(`Clube da Criatividade request failed: ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new ClubeDaCriatividadeError({
+      message: `Clube da Criatividade request failed: ${response.status}`,
+    });
   }
 
-  return parse(response);
-}
+  const html = yield* response.text;
+  return yield* Effect.promise(() => parse(html));
+}).pipe(Effect.withSpan("clubeDaCriatividadeNoticias.get"));

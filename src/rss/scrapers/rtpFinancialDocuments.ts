@@ -1,5 +1,6 @@
+import { Effect } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 export interface RtpFinancialDocumentPageConfig {
@@ -13,7 +14,7 @@ function normalizeWhitespace(value: string) {
 }
 
 export async function parseRtpFinancialDocumentPage(
-  response: Response,
+  html: string,
   config: RtpFinancialDocumentPageConfig,
 ): Promise<RSSData> {
   const entries: Array<RSSEntry> = [];
@@ -45,7 +46,7 @@ export async function parseRtpFinancialDocumentPage(
     },
   });
 
-  const body = rewriter.transform(response).body;
+  const body = rewriter.transform(new Response(html)).body;
   if (body) {
     await consume(body);
   }
@@ -71,16 +72,12 @@ export async function parseRtpFinancialDocumentPage(
   };
 }
 
-export async function fetchRtpFinancialDocumentPage(
-  config: RtpFinancialDocumentPageConfig,
-  _ctx: ScraperContext,
-): Promise<RSSData> {
-  const response = await fetch(config.pageUrl, {
+export const fetchRtpFinancialDocumentPage = (config: RtpFinancialDocumentPageConfig) =>
+  getText(config.pageUrl, {
     headers: {
       "Content-Type": "text/html",
       "user-agent": USERAGENT,
     },
-  });
-
-  return parseRtpFinancialDocumentPage(response, config);
-}
+  }).pipe(
+    Effect.flatMap((html) => Effect.promise(() => parseRtpFinancialDocumentPage(html, config))),
+  );

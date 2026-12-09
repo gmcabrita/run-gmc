@@ -1,5 +1,6 @@
+import { Effect } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, isValidRSSEntry, consume } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 interface CampaignEntry extends RSSEntry {
@@ -8,7 +9,7 @@ interface CampaignEntry extends RSSEntry {
   campaign?: string;
 }
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const entries: Array<CampaignEntry> = [];
   const rewriter = new HTMLRewriter()
     .on("[id^='campaign_card_']", {
@@ -69,7 +70,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  await consume(rewriter.transform(response).body);
+  await consume(rewriter.transform(new Response(html)).body);
   return {
     description: "Highlighted Campaigns – Ads of the World",
     entries: entries
@@ -94,13 +95,9 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch("https://www.adsoftheworld.com/blog/feed", {
-    headers: {
-      "Content-Type": "text/html",
-      "user-agent": USERAGENT,
-    },
-  });
-
-  return parse(response);
-}
+export const get = getText("https://www.adsoftheworld.com/blog/feed", {
+  headers: {
+    "Content-Type": "text/html",
+    "user-agent": USERAGENT,
+  },
+}).pipe(Effect.flatMap((html) => Effect.promise(() => parse(html))));

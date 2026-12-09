@@ -1,18 +1,7 @@
+import { Effect, Option, Schema } from "effect";
+import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { isValidRSSEntry, WHATSAPP_USER_AGENT } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
-import { createProxiedFetch } from "../../proxiedFetch";
 import type { RSSData, RSSEntry } from "@rss/types";
-import {
-  array,
-  fallback,
-  looseObject,
-  nullish,
-  optional,
-  safeParse,
-  string,
-  unknown,
-} from "valibot";
-import type { InferOutput } from "valibot";
 
 const SITE_URL = "https://www.reuters.com";
 const SECTION_PATH = "/business/media-telecom/";
@@ -41,30 +30,36 @@ const API_QUERY = {
   website: "reuters",
 };
 
-const OptionalTextSchema = fallback(nullish(string()), undefined);
-const ReutersThumbnailSchema = looseObject({
-  url: string(),
+const OptionalTextSchema = Schema.optional(
+  Schema.NullishOr(Schema.String).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined))),
+);
+const ReutersThumbnailSchema = Schema.Struct({
+  url: Schema.String,
 });
-const ReutersArticlePayloadSchema = looseObject({
+const ReutersArticlePayloadSchema = Schema.Struct({
   basic_headline: OptionalTextSchema,
   canonical_url: OptionalTextSchema,
   description: OptionalTextSchema,
-  id: string(),
+  id: Schema.String,
   native: OptionalTextSchema,
   published_time: OptionalTextSchema,
-  thumbnail: optional(unknown()),
+  thumbnail: Schema.optional(Schema.Unknown),
   title: OptionalTextSchema,
   updated_time: OptionalTextSchema,
   web: OptionalTextSchema,
 });
-const ReutersApiPayloadSchema = looseObject({
-  result: looseObject({
-    articles: array(unknown()),
+const ReutersApiPayloadSchema = Schema.Struct({
+  result: Schema.Struct({
+    articles: Schema.Array(Schema.Unknown),
   }),
 });
 
-export type ReutersApiPayload = InferOutput<typeof ReutersApiPayloadSchema>;
-type ReutersArticlePayload = InferOutput<typeof ReutersArticlePayloadSchema>;
+const decodeThumbnail = Schema.decodeUnknownOption(ReutersThumbnailSchema);
+const decodeArticlePayload = Schema.decodeUnknownOption(ReutersArticlePayloadSchema);
+const decodeApiPayload = Schema.decodeUnknownOption(ReutersApiPayloadSchema);
+
+export type ReutersApiPayload = typeof ReutersApiPayloadSchema.Type;
+type ReutersArticlePayload = typeof ReutersArticlePayloadSchema.Type;
 
 interface ReutersArticle {
   canonicalUrl?: string;
@@ -95,7 +90,7 @@ function parseReutersArticle(payload: ReutersArticlePayload): ReutersArticle | u
     return undefined;
   }
 
-  const thumbnailResult = safeParse(ReutersThumbnailSchema, payload.thumbnail);
+  const thumbnail = decodeThumbnail(payload.thumbnail);
   const title = normalizeText(
     normalizeOptionalText(payload.title) ??
       normalizeOptionalText(payload.basic_headline) ??
@@ -107,9 +102,10 @@ function parseReutersArticle(payload: ReutersArticlePayload): ReutersArticle | u
     canonicalUrl: normalizeOptionalText(payload.canonical_url),
     description: normalizeText(normalizeOptionalText(payload.description)),
     id,
-    imageUrl: thumbnailResult.success
-      ? normalizeOptionalText(thumbnailResult.output.url)
-      : undefined,
+    imageUrl: Option.match(thumbnail, {
+      onNone: () => undefined,
+      onSome: ({ url }) => normalizeOptionalText(url),
+    }),
     publishedAt:
       normalizeOptionalText(payload.published_time) ?? normalizeOptionalText(payload.updated_time),
     title,
@@ -117,19 +113,19 @@ function parseReutersArticle(payload: ReutersArticlePayload): ReutersArticle | u
 }
 
 function readReutersResponse(payload: ReutersApiPayload): ReutersSectionResponse {
-  const payloadResult = safeParse(ReutersApiPayloadSchema, payload);
-  if (!payloadResult.success) {
+  const payloadResult = decodeApiPayload(payload);
+  if (Option.isNone(payloadResult)) {
     return { articles: [] };
   }
 
   return {
-    articles: payloadResult.output.result.articles.flatMap((article) => {
-      const articleResult = safeParse(ReutersArticlePayloadSchema, article);
-      if (!articleResult.success) {
+    articles: payloadResult.value.result.articles.flatMap((article) => {
+      const articleResult = decodeArticlePayload(article);
+      if (Option.isNone(articleResult)) {
         return [];
       }
 
-      const parsedArticle = parseReutersArticle(articleResult.output);
+      const parsedArticle = parseReutersArticle(articleResult.value);
       return parsedArticle ? [parsedArticle] : [];
     }),
   };
@@ -171,18 +167,21 @@ export function parse(payload: ReutersApiPayload): RSSData {
   };
 }
 
-export async function scrape(fetcher: typeof fetch): Promise<RSSData> {
-  const response = await fetcher(buildApiUrl(), { headers: REQUEST_HEADERS });
+export class ReutersMediaTelecomError extends Schema.TaggedError<
+  ReutersMediaTelecomError,
+  { readonly brand: unique symbol }
+>()("ReutersMediaTelecomError", { message: Schema.String }) {}
 
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Reuters request failed: ${response.status}`);
+export const get = Effect.gen(function* () {
+  const relay = yield* RelayHttpClient;
+  const response = yield* relay.get(buildApiUrl(), { headers: REQUEST_HEADERS });
+
+  if (response.status < 200 || response.status >= 300) {
+    return yield* new ReutersMediaTelecomError({
+      message: `Reuters request failed: ${response.status}`,
+    });
   }
 
-  const payloadResult = safeParse(ReutersApiPayloadSchema, await response.json());
-  return parse(payloadResult.success ? payloadResult.output : EMPTY_REUTERS_PAYLOAD);
-}
-
-export async function get(ctx: ScraperContext): Promise<RSSData> {
-  return scrape(createProxiedFetch(ctx.env));
-}
+  const payload = decodeApiPayload(yield* response.json);
+  return parse(Option.getOrElse(payload, () => EMPTY_REUTERS_PAYLOAD));
+}).pipe(Effect.withSpan("reutersMediaTelecom.get"));

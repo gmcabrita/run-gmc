@@ -3,8 +3,8 @@ import { parse } from "./informacaoLisboaAgenda";
 import json from "./__fixtures__/informacao-lisboa-agenda.json";
 
 describe("informacaoLisboaAgenda parser", () => {
-  it("parses events from JSON", async () => {
-    const result = await parse(json);
+  it("parses events from JSON", () => {
+    const result = parse(json);
 
     expect(result.id).toBe("https://informacao.lisboa.pt");
     expect(result.link).toBe("https://informacao.lisboa.pt");
@@ -13,8 +13,8 @@ describe("informacaoLisboaAgenda parser", () => {
     expect(result.entries.length).toBeGreaterThan(0);
   });
 
-  it("extracts all required fields from entries", async () => {
-    const result = await parse(json);
+  it("extracts all required fields from entries", () => {
+    const result = parse(json);
 
     for (const entry of result.entries) {
       expect(entry.id).toBeTruthy();

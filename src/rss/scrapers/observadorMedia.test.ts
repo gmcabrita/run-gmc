@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runTest } from "../../testing";
 import html from "./__fixtures__/observador-media.html";
-import { parsePage, scrapePage } from "./observadorMedia";
+import { ObservadorMediaError, get, parsePage } from "./observadorMedia";
 
 const PAGE_URL = "https://observador.pt/seccao/sociedade/media/";
 
@@ -10,13 +12,13 @@ function createResponse(body: string) {
   });
 }
 
-function readFetchUrl(input: RequestInfo | URL): string {
-  return new Request(input).url;
-}
-
 describe("observadorMedia scraper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("parses section entries", async () => {
-    const result = await parsePage(createResponse(html));
+    const result = await parsePage(html);
 
     expect(result.id).toBe(PAGE_URL);
     expect(result.link).toBe(PAGE_URL);
@@ -52,21 +54,20 @@ describe("observadorMedia scraper", () => {
   });
 
   it("fetches the section page", async () => {
-    const fetchCalls: Array<string> = [];
-    const fetchFn: typeof fetch = async (input) => {
-      const url = readFetchUrl(input);
-      fetchCalls.push(url);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(createResponse(html));
 
-      if (url === PAGE_URL) {
-        return createResponse(html);
-      }
+    const result = await runTest(get);
 
-      throw new Error(`Unexpected fetch: ${url}`);
-    };
-
-    const result = await scrapePage(fetchFn);
-
-    expect(fetchCalls).toEqual([PAGE_URL]);
+    expect(fetchSpy.mock.calls.map(([input]) => new Request(input).url)).toEqual([PAGE_URL]);
     expect(result.entries).toHaveLength(3);
+  });
+
+  it("fails when the section page request fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Unavailable", { status: 503 }));
+
+    const error = await runTest(Effect.flip(get));
+
+    expect(error).toBeInstanceOf(ObservadorMediaError);
+    expect(error.message).toBe("Observador request failed: 503");
   });
 });

@@ -1,5 +1,6 @@
+import { Effect } from "effect";
+import { getText } from "@platform/http";
 import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
-import type { ScraperContext } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const BASE_URL = "https://dansvetlov.me/articles/";
@@ -30,7 +31,7 @@ function parsePublishedAt(value: string): Date | undefined {
   return date;
 }
 
-export async function parse(response: Response): Promise<RSSData> {
+export async function parse(html: string): Promise<RSSData> {
   const entries: Array<DansvetlovDraftEntry> = [];
   let currentEntry: DansvetlovDraftEntry | null = null;
 
@@ -104,7 +105,7 @@ export async function parse(response: Response): Promise<RSSData> {
       },
     });
 
-  const body = rewriter.transform(response).body;
+  const body = rewriter.transform(new Response(html)).body;
   if (!body) {
     throw new Error("Missing response body");
   }
@@ -135,13 +136,9 @@ export async function parse(response: Response): Promise<RSSData> {
   };
 }
 
-export async function get(_ctx: ScraperContext): Promise<RSSData> {
-  const response = await fetch(BASE_URL, {
-    headers: {
-      accept: "text/html",
-      "user-agent": USERAGENT,
-    },
+export const get = Effect.gen(function* () {
+  const html = yield* getText(BASE_URL, {
+    headers: { accept: "text/html", "user-agent": USERAGENT },
   });
-
-  return parse(response);
-}
+  return yield* Effect.promise(() => parse(html));
+});
