@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 import { consume, decodeHtmlEntities } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
 
 const SITE_ORIGIN = "https://colossus.com";
 const BASE_URL = `${SITE_ORIGIN}/mag/`;
@@ -154,11 +155,6 @@ function createRequestBody(): FormData {
   return body;
 }
 
-export class ColossusArticlesError extends Schema.TaggedError<
-  ColossusArticlesError,
-  { readonly brand: unique symbol }
->()("ColossusArticlesError", { message: Schema.String }) {}
-
 export const get = Effect.gen(function* () {
   const response = yield* HttpClient.post(AJAX_URL, {
     body: HttpBody.formData(createRequestBody()),
@@ -168,11 +164,7 @@ export const get = Effect.gen(function* () {
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new ColossusArticlesError({
-      message: `Colossus articles request failed: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `Colossus articles request failed: ${response.status}`);
 
   const payload = yield* HttpClientResponse.schemaBodyJson(ColossusAjaxResponseSchema)(response);
   return yield* Effect.promise(() => parse(payload.data.html));

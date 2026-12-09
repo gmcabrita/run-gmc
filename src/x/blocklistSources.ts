@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { ensureOk } from "@platform/http";
 import { WorkerEnv } from "@platform/WorkerEnv";
 import {
   parseScreenName,
@@ -16,9 +17,6 @@ import type { NobotsSuspectsResponse, XListMembersResponse } from "./schemas";
 // To add a source, write a `BlocklistSource` and add it to `X_BLOCKLIST_SOURCES`.
 // Use `parseScreenName` for handles and `parseUserId` for numeric user IDs.
 
-const isOk = (response: HttpClientResponse.HttpClientResponse) =>
-  response.status >= 200 && response.status < 300;
-
 // Reads a plain-text list with one target per line.
 export function createTextListSource(
   name: string,
@@ -28,9 +26,7 @@ export function createTextListSource(
   return {
     fetchTargets: Effect.gen(function* () {
       const response = yield* HttpClient.get(url);
-      if (!isOk(response)) {
-        return yield* new XBlocklistError({ message: `${url} returned HTTP ${response.status}` });
-      }
+      yield* ensureOk(response, () => `${url} returned HTTP ${response.status}`);
       return parseTargetList(yield* response.text, parseLine);
     }).pipe(Effect.withSpan("x.blocklist.textListSource", { attributes: { name } })),
     name,
@@ -74,11 +70,7 @@ export function parseNobotsSuspects(suspects: NobotsSuspectsResponse): Blocklist
 export const nobotsSource: BlocklistSource = {
   fetchTargets: Effect.gen(function* () {
     const response = yield* HttpClient.get(NOBOTS_SUSPECTS_URL);
-    if (!isOk(response)) {
-      return yield* new XBlocklistError({
-        message: `${NOBOTS_SUSPECTS_URL} returned HTTP ${response.status}`,
-      });
-    }
+    yield* ensureOk(response, () => `${NOBOTS_SUSPECTS_URL} returned HTTP ${response.status}`);
     return parseNobotsSuspects(
       yield* HttpClientResponse.schemaBodyJson(NobotsSuspectsResponseSchema)(response),
     );
@@ -200,11 +192,10 @@ export function createXListMembersSource(listId: string): BlocklistSource {
         const response = yield* HttpClient.get(url, {
           headers: buildXApiHeaders(credentials, { "user-agent": X_BROWSER_USER_AGENT }),
         });
-        if (!isOk(response)) {
-          return yield* new XBlocklistError({
-            message: `X list ${listId} members returned HTTP ${response.status}`,
-          });
-        }
+        yield* ensureOk(
+          response,
+          () => `X list ${listId} members returned HTTP ${response.status}`,
+        );
         const membersPage = parseListMembersPage(
           yield* HttpClientResponse.schemaBodyJson(XListMembersResponseSchema)(response),
         );

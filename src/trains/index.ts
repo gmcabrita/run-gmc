@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { USERAGENT } from "@rss/common";
+import { strictJson } from "@platform/http";
 
 const IP_BASE_URL = "https://www.infraestruturasdeportugal.pt/negocios-e-servicos";
 const IP_HEADERS = {
@@ -81,7 +82,7 @@ export const getInfraestruturasJson = Effect.fn("trains.getInfraestruturasJson")
   path: string,
 ) {
   const response = yield* HttpClient.get(`${IP_BASE_URL}/${path}`, { headers: IP_HEADERS });
-  return yield* response.json;
+  return yield* strictJson(response);
 });
 
 export const getNextTrainLeavingCorroios = Effect.fn("trains.getNextTrainLeavingCorroios")(

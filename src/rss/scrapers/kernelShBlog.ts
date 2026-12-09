@@ -1,6 +1,6 @@
 import { Effect, Option, Schema } from "effect";
 import { getText } from "@platform/http";
-import { USERAGENT, isValidRSSEntry } from "@rss/common";
+import { USERAGENT, isValidRSSEntry, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
 
 const BASE_URL = "https://www.kernel.sh/";
@@ -16,9 +16,7 @@ const KernelPostImageSchema = Schema.Struct({
   }),
 });
 const KernelPostSchema = Schema.Struct({
-  excerpt: Schema.optional(Schema.NullOr(Schema.String)).pipe(
-    Schema.catchDecoding(() => Effect.succeedSome(undefined)),
-  ),
+  excerpt: lenientOptional(Schema.String),
   mainImage: Schema.optional(Schema.Unknown),
   previewImage: Schema.optional(Schema.Unknown),
   publishedAt: Schema.String,

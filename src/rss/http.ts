@@ -1,3 +1,4 @@
+import { jsonResponse, textResponse } from "@platform/responses";
 import { Clock, Effect, Option } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
@@ -49,7 +50,7 @@ export const RssHandlers = HttpApiBuilder.group(Api, "rss", (handlers) =>
       )
       .handle("agendaLx", () =>
         readCachedAgendaLx.pipe(
-          Effect.map((rss2) => (rss2 ? rssResponse(rss2) : HttpServerResponse.text(rss2))),
+          Effect.map((rss2) => (rss2 ? rssResponse(rss2) : textResponse(rss2))),
           Effect.orDie,
         ),
       )
@@ -59,9 +60,11 @@ export const RssHandlers = HttpApiBuilder.group(Api, "rss", (handlers) =>
           Effect.orDie,
         ),
       )
-      .handle("sendCinecartazEntriesByEmail", () => sendCinecartazEntriesByEmail.pipe(Effect.orDie))
+      .handle("sendCinecartazEntriesByEmail", () =>
+        sendCinecartazEntriesByEmail.pipe(Effect.map(jsonResponse), Effect.orDie),
+      )
       .handle("sendCinemaxRtpPassatemposEntriesByEmail", () =>
-        sendCinemaxRtpPassatemposEntriesByEmail.pipe(Effect.orDie),
+        sendCinemaxRtpPassatemposEntriesByEmail.pipe(Effect.map(jsonResponse), Effect.orDie),
       ),
   ),
 );

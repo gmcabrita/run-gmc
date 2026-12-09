@@ -1,7 +1,10 @@
-import { Effect, Option, Schema } from "effect";
-import { HttpClient } from "effect/http";
-import { USERAGENT, consume, isValidRSSEntry, lenientOptional } from "@rss/common";
+import { Effect, Option, Result, Schema } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import type { HttpClientError } from "effect/http";
+import { USERAGENT, isValidRSSEntry, rewriteLiveBody, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
+import type { UpstreamStatusError } from "@platform/http";
 
 const SITE_ORIGIN = "https://www.cmjornal.pt";
 const SECTION_PATH = "/tv-media";
@@ -37,6 +40,11 @@ interface LoadMorePage {
   nextPageURL?: string;
 }
 
+interface ParsedPageResult {
+  isPartial: boolean;
+  page: LoadMorePage;
+}
+
 const HTML_ENTITY_BY_NAME = new Map([
   ["amp", "&"],
   ["apos", "'"],
@@ -51,6 +59,16 @@ const RetryableFailureSchema = Schema.Struct({
 });
 const decodeRetryableFailure = Schema.decodeUnknownOption(RetryableFailureSchema);
 
+class CmJornalReadError extends Schema.TaggedError<
+  CmJornalReadError,
+  { readonly brand: unique symbol }
+>()("CmJornalReadError", {
+  cause: Schema.optional(Schema.Defect()),
+  message: Schema.String,
+}) {}
+
+type LoadPageError = CmJornalReadError | HttpClientError.HttpClientError | UpstreamStatusError;
+
 function isRetryableFailure(cause: unknown): boolean {
   return Option.match(decodeRetryableFailure(cause), {
     onNone: () => false,
@@ -58,11 +76,6 @@ function isRetryableFailure(cause: unknown): boolean {
       failure.retryable === true || (failure.message ?? "").includes("Network connection lost"),
   });
 }
-
-export class CmJornalError extends Schema.TaggedError<
-  CmJornalError,
-  { readonly brand: unique symbol }
->()("CmJornalError", { message: Schema.String }) {}
 
 function decodeHtmlEntities(text: string): string {
   return text.replaceAll(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match: string, entity: string) => {
@@ -174,8 +187,16 @@ function buildFeed(entries: Array<RSSEntry>): RSSData {
 }
 
 export async function parsePage(html: string, fallbackNextPageURL?: string): Promise<LoadMorePage> {
+  return (await parsePageWithFallback(new Response(html), fallbackNextPageURL)).page;
+}
+
+async function parsePageWithFallback(
+  response: Response,
+  fallbackNextPageURL?: string,
+): Promise<ParsedPageResult> {
   const draftEntries: Array<DraftEntry> = [];
   let nextPageURL: string | undefined;
+  let isPartial = false;
 
   const rewriter = new HTMLRewriter()
     .on("article.destaque", {
@@ -246,39 +267,46 @@ export async function parsePage(html: string, fallbackNextPageURL?: string): Pro
       },
     });
 
-  const body = rewriter.transform(new Response(html)).body;
-  if (!body) {
-    throw new Error("Missing response body");
+  try {
+    await rewriteLiveBody(rewriter, response);
+  } catch (error) {
+    if (!isRetryableFailure(error) || draftEntries.length === 0) {
+      throw error;
+    }
+
+    isPartial = true;
   }
-  await consume(body);
 
   if (!nextPageURL && fallbackNextPageURL && draftEntries.length > 0) {
     nextPageURL = fallbackNextPageURL;
   }
 
   return {
-    entries: draftEntries
-      .values()
-      .map((entry) => {
-        const title = normalizeWhitespace(entry.title);
-        const text = normalizeWhitespace(entry.text ?? "") || title;
+    isPartial,
+    page: {
+      entries: draftEntries
+        .values()
+        .map((entry) => {
+          const title = normalizeWhitespace(entry.title);
+          const text = normalizeWhitespace(entry.text ?? "") || title;
 
-        return {
-          datetime: parsePtDateTime(entry.publishedAt),
-          id: entry.id,
-          imageURL: entry.imageURL,
-          link: entry.link,
-          text,
-          title,
-        };
-      })
-      .filter(isValidRSSEntry)
-      .toArray(),
-    nextPageURL,
+          return {
+            datetime: parsePtDateTime(entry.publishedAt),
+            id: entry.id,
+            imageURL: entry.imageURL,
+            link: entry.link,
+            text,
+            title,
+          };
+        })
+        .filter(isValidRSSEntry)
+        .toArray(),
+      nextPageURL,
+    },
   };
 }
 
-const fetchPageHtml = Effect.fn("cmJornalTvMedia.fetchPage")(function* (url: string) {
+const fetchPage = Effect.fn("cmJornalTvMedia.fetchPage")(function* (url: string) {
   const response = yield* HttpClient.get(url, {
     headers: {
       accept: "text/html, */*;q=0.1",
@@ -286,21 +314,68 @@ const fetchPageHtml = Effect.fn("cmJornalTvMedia.fetchPage")(function* (url: str
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new CmJornalError({ message: `CM Jornal request failed: ${response.status}` });
-  }
+  yield* ensureOk(response, () => `CM Jornal request failed: ${response.status}`);
 
-  return yield* response.text;
+  // The page is parsed while it streams, so a connection lost midway still
+  // yields the entries read until then.
+  return yield* Option.match(HttpClientResponse.toWeb(response), {
+    onNone: () => Effect.map(response.text, (html) => new Response(html)),
+    onSome: Effect.succeed,
+  });
 });
 
-const loadPage = (url: string) =>
-  fetchPageHtml(url).pipe(
-    Effect.retry({
-      times: REQUEST_RETRY_COUNT - 1,
-      while: (error) => error._tag === "HttpClientError" && isRetryableFailure(error.cause),
-    }),
-    Effect.flatMap((html) => Effect.promise(() => parsePage(html, buildFallbackNextPageURL(url)))),
-  );
+function selectBestPage(bestPage: LoadMorePage | undefined, candidate: LoadMorePage): LoadMorePage {
+  return !bestPage || candidate.entries.length > bestPage.entries.length ? candidate : bestPage;
+}
+
+// Network failures from workerd reach this module wrapped: a failed fetch in an
+// `HttpClientError`, a failed body read in a `CmJornalReadError`.
+function shouldRetryLoad(error: LoadPageError, attempt: number): boolean {
+  return isRetryableFailure(error.cause) && attempt < REQUEST_RETRY_COUNT - 1;
+}
+
+const loadPage = Effect.fn("cmJornalTvMedia.loadPage")(function* (url: string) {
+  let bestPage: LoadMorePage | undefined;
+  let lastError: LoadPageError | undefined;
+
+  for (let attempt = 0; attempt < REQUEST_RETRY_COUNT; attempt += 1) {
+    const result = yield* Effect.result(
+      fetchPage(url).pipe(
+        Effect.flatMap((response) =>
+          Effect.tryPromise({
+            catch: (cause) =>
+              new CmJornalReadError({ cause, message: "Failed to read CM Jornal page" }),
+            try: () => parsePageWithFallback(response, buildFallbackNextPageURL(url)),
+          }),
+        ),
+      ),
+    );
+
+    if (Result.isSuccess(result)) {
+      bestPage = selectBestPage(bestPage, result.success.page);
+
+      if (!result.success.isPartial || result.success.page.entries.length >= PAGE_SIZE) {
+        return result.success.page;
+      }
+      continue;
+    }
+
+    lastError = result.failure;
+    if (!shouldRetryLoad(result.failure, attempt)) {
+      if (bestPage) {
+        return bestPage;
+      }
+
+      return yield* result.failure;
+    }
+  }
+
+  if (bestPage) {
+    return bestPage;
+  }
+
+  return yield* lastError ?? new CmJornalReadError({ message: "Failed to load CM Jornal page" });
+});
 
 export const get = Effect.gen(function* () {
   const entries: Array<RSSEntry> = [];

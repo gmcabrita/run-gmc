@@ -1,7 +1,8 @@
 import { Effect, Option, Schema } from "effect";
 import { HttpBody, HttpClient } from "effect/http";
-import { isValidRSSEntry, USERAGENT } from "@rss/common";
+import { isValidRSSEntry, USERAGENT, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk, strictJson } from "@platform/http";
 
 const SITE_ORIGIN = "https://www.popmart.com";
 const IMAGE_HOST = "prod-server-r2.popmart.com";
@@ -13,14 +14,9 @@ const LOCALE = "en-us";
 
 // A missing or malformed optional field decodes to undefined instead of
 // rejecting the whole product.
-const optionalOrUndefined = <S extends Schema.Top>(schema: S) =>
-  Schema.optional(
-    Schema.NullishOr(schema).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined))),
-  );
-
-const OptionalTextSchema = optionalOrUndefined(Schema.String);
-const OptionalNumberSchema = optionalOrUndefined(Schema.Finite);
-const TranslationsSchema = optionalOrUndefined(
+const OptionalTextSchema = lenientOptional(Schema.String);
+const OptionalNumberSchema = lenientOptional(Schema.Finite);
+const TranslationsSchema = lenientOptional(
   Schema.Record(Schema.String, Schema.NullishOr(Schema.String)),
 );
 const BannerImageSchema = Schema.Struct({
@@ -28,7 +24,7 @@ const BannerImageSchema = Schema.Struct({
   type: OptionalTextSchema,
 });
 const PopMartSpuSchema = Schema.Struct({
-  bannerImages: optionalOrUndefined(Schema.Array(BannerImageSchema)),
+  bannerImages: lenientOptional(Schema.Array(BannerImageSchema)),
   businessType: OptionalTextSchema,
   currency: OptionalTextSchema,
   id: Schema.String,
@@ -38,7 +34,7 @@ const PopMartSpuSchema = Schema.Struct({
   saleStartAt: OptionalTextSchema,
   slugTitle: OptionalTextSchema,
   subTitle_trans: TranslationsSchema,
-  tags: optionalOrUndefined(Schema.Array(Schema.String)),
+  tags: lenientOptional(Schema.Array(Schema.String)),
   type: OptionalTextSchema,
 });
 const PopMartPayloadSchema = Schema.Struct({
@@ -50,11 +46,6 @@ const decodePayload = Schema.decodeUnknownOption(PopMartPayloadSchema);
 
 type PopMartSpu = typeof PopMartSpuSchema.Type;
 type Translations = PopMartSpu["name_trans"];
-
-export class PopMartNewArrivalsError extends Schema.TaggedError<
-  PopMartNewArrivalsError,
-  { readonly brand: unique symbol }
->()("PopMartNewArrivalsError", { message: Schema.String }) {}
 
 function translate(translations: Translations): string | undefined {
   const value = translations?.[LOCALE] ?? Object.values(translations ?? {}).find(Boolean);
@@ -180,11 +171,7 @@ export const get = Effect.gen(function* () {
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new PopMartNewArrivalsError({
-      message: `POP MART new arrivals request failed: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `POP MART new arrivals request failed: ${response.status}`);
 
-  return parse(yield* response.json);
+  return parse(yield* strictJson(response));
 }).pipe(Effect.withSpan("popMartNewArrivals.get"));

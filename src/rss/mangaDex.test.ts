@@ -1,13 +1,9 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamStatusError } from "@platform/http";
 import { makeTestLayer, runTest } from "../testing";
 import json from "./scrapers/__fixtures__/berserk.json";
-import {
-  MangaDexError,
-  buildMangaDexFeedUrl,
-  getMangaDexFeed,
-  parseMangaDexFeed,
-} from "./mangaDex";
+import { buildMangaDexFeedUrl, getMangaDexFeed, parseMangaDexFeed } from "./mangaDex";
 import type { MangaDexFeedConfig } from "./mangaDex";
 
 const config = {
@@ -119,7 +115,7 @@ describe("getMangaDexFeed", () => {
 
     const error = await runTest(Effect.flip(getMangaDexFeed(config)), relayLayer);
 
-    expect(error).toBeInstanceOf(MangaDexError);
+    expect(error).toBeInstanceOf(UpstreamStatusError);
     expect(error.message).toBe("MangaDex request failed: 403");
   });
 });

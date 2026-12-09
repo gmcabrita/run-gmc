@@ -66,8 +66,11 @@ export class Mailer extends Context.Service<
           return false;
         }
 
-        yield* send(email);
-        yield* kv.put(idempotencyKey, "1", { expirationTtl });
+        // An interruption once the email is out would skip the key and send it
+        // again on the next run, so sending and recording finish together.
+        yield* Effect.uninterruptible(
+          send(email).pipe(Effect.andThen(kv.put(idempotencyKey, "1", { expirationTtl }))),
+        );
         return true;
       });
 

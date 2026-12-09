@@ -1,8 +1,10 @@
+import { env } from "cloudflare:workers";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamStatusError } from "@platform/http";
 import { makeTestLayer, runTest } from "../../testing";
-import { renderRssFeed } from "../render";
-import { ParlamentoCccjdError, getParlamentoCccjd, parseParlamentoCccjd } from "./parlamentoCccjd";
+import { makeWorker } from "../../worker";
+import { getParlamentoCccjd, parseParlamentoCccjd } from "./parlamentoCccjd";
 import html from "./__fixtures__/parlamento-cccjd.html";
 
 const PAGE_URL = "https://www.parlamento.pt/sites/COM/XVIILeg/12CCCJD/Paginas/Default.aspx";
@@ -121,9 +123,11 @@ describe("parlamentoCccjd scraper", () => {
     expect(result.entries).toEqual([]);
   });
 
-  it("fetches the homepage through the authenticated HTTP relay", async () => {
+  it("serves the registered RSS endpoint through the authenticated HTTP relay", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(createParlamentoResponse());
-    const result = await runTest(getParlamentoCccjd, relayLayer);
+    const response = await makeWorker({ ...env, ...relayEnv }).fetch(
+      new Request("https://run.gmcabrita.com/rss.parlamentoCccjd"),
+    );
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [input, init] = fetchSpy.mock.calls[0];
     const request = new Request(input, init);
@@ -131,7 +135,9 @@ describe("parlamentoCccjd scraper", () => {
     expect(request.headers.get("authorization")).toBe("Bearer relay-token");
     expect(request.headers.get("accept")).toBe("text/html");
     expect(request.headers.get("user-agent")).toBeTruthy();
-    const rss = renderRssFeed(result, "https://run.gmcabrita.com/rss.parlamentoCccjd", new Date());
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("application/rss+xml; charset=utf-8");
+    const rss = await response.text();
     expect(rss).toContain("Agenda: 49 - Ordinária");
     expect(rss).toContain("Agendas, audições, audiências, iniciativas e petições");
   });
@@ -139,7 +145,7 @@ describe("parlamentoCccjd scraper", () => {
   it("fails when the source request fails", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Unavailable", { status: 503 }));
     const error = await runTest(Effect.flip(getParlamentoCccjd), relayLayer);
-    expect(error).toBeInstanceOf(ParlamentoCccjdError);
+    expect(error).toBeInstanceOf(UpstreamStatusError);
     expect(error.message).toBe("Parlamento CCCJD request failed: 503");
   });
 });

@@ -1,3 +1,4 @@
+import { TEXT_CONTENT_TYPE } from "@platform/responses";
 import { Effect, Option } from "effect";
 import { HttpServerResponse } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
@@ -12,7 +13,7 @@ export const LetterboxdHandlers = HttpApiBuilder.group(Api, "letterboxd", (handl
           Option.match({
             onNone: () =>
               HttpServerResponse.text(`Letterboxd export for ${username} is not available yet`, {
-                contentType: "text/plain; charset=UTF-8",
+                contentType: TEXT_CONTENT_TYPE,
                 status: 503,
               }),
             onSome: (zip) =>

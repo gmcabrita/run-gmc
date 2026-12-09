@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamStatusError } from "@platform/http";
 import { USERAGENT } from "@rss/common";
 import { runTest } from "../../testing";
 import { ViralAgendaAlmadaError, get, parse } from "./viralAgendaAlmada";
@@ -143,7 +144,7 @@ describe("viralAgendaAlmada scraper", () => {
 
     const error = await runTest(Effect.flip(get));
 
-    expect(error).toBeInstanceOf(ViralAgendaAlmadaError);
+    expect(error).toBeInstanceOf(UpstreamStatusError);
     expect(error.message).toBe(
       "403: Forbidden - https://www.viralagenda.com/pt/setubal/almada?perpage=30",
     );

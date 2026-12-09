@@ -1,7 +1,8 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { HttpClient } from "effect/http";
 import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
 
 const SITE_ORIGIN = "https://observador.pt";
 const SECTION_PATH = "/seccao/sociedade/media/";
@@ -187,11 +188,6 @@ export async function parsePage(html: string): Promise<RSSData> {
   );
 }
 
-export class ObservadorMediaError extends Schema.TaggedError<
-  ObservadorMediaError,
-  { readonly brand: unique symbol }
->()("ObservadorMediaError", { message: Schema.String }) {}
-
 export const get = Effect.gen(function* () {
   const response = yield* HttpClient.get(BASE_URL, {
     headers: {
@@ -200,11 +196,7 @@ export const get = Effect.gen(function* () {
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new ObservadorMediaError({
-      message: `Observador request failed: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `Observador request failed: ${response.status}`);
 
   const html = yield* response.text;
   return yield* Effect.promise(() => parsePage(html));

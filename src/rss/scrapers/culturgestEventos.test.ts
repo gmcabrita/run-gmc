@@ -1,8 +1,9 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamStatusError } from "@platform/http";
 import { USERAGENT } from "@rss/common";
 import { runTest } from "../../testing";
-import { CulturgestEventosError, get, parse } from "./culturgestEventos";
+import { get, parse } from "./culturgestEventos";
 
 const html = `
   <article class="events-item js-masonryItem ">
@@ -151,7 +152,7 @@ describe("culturgestEventos scraper", () => {
 
     const error = await runTest(Effect.flip(get));
 
-    expect(error).toBeInstanceOf(CulturgestEventosError);
+    expect(error).toBeInstanceOf(UpstreamStatusError);
     expect(error.message).toBe(
       "503: Service Unavailable - https://www.culturgest.pt/pt/programacao/schedule/events/",
     );

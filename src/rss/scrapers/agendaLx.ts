@@ -9,7 +9,7 @@ export const AGENDA_LX_KV_KEY = "agenda-lx-eventos";
 const NamedValueSchema = Schema.Struct({
   name: Schema.String,
 });
-const OptionalTextSchema = lenientOptional(Schema.NullOr(Schema.String));
+const OptionalTextSchema = lenientOptional(Schema.String);
 const TextListSchema = Schema.Union([Schema.Array(Schema.String), Schema.String]).pipe(
   Schema.decodeTo(Schema.Array(Schema.String), {
     decode: SchemaGetter.transform((value) =>
@@ -25,10 +25,8 @@ const IdSchema = Schema.Union([Schema.String, Schema.Finite]).pipe(
   }),
 );
 const AgendaLxEventSchema = Schema.Struct({
-  categories_name_list: lenientOptional(
-    Schema.NullOr(Schema.Record(Schema.String, NamedValueSchema)),
-  ),
-  description: lenientOptional(Schema.NullOr(Schema.Array(Schema.String))),
+  categories_name_list: lenientOptional(Schema.Record(Schema.String, NamedValueSchema)),
+  description: lenientOptional(Schema.Array(Schema.String)),
   featured_media_large: OptionalTextSchema,
   id: IdSchema,
   LastDate: OptionalTextSchema,
@@ -36,12 +34,10 @@ const AgendaLxEventSchema = Schema.Struct({
   StartDate: OptionalTextSchema,
   string_dates: OptionalTextSchema,
   string_times: OptionalTextSchema,
-  subtitle: lenientOptional(Schema.NullOr(TextListSchema)),
-  tags_name_list: lenientOptional(Schema.NullOr(Schema.Record(Schema.String, NamedValueSchema))),
-  title: lenientOptional(Schema.NullOr(Schema.Struct({ rendered: OptionalTextSchema }))),
-  venue: lenientOptional(
-    Schema.NullOr(Schema.Record(Schema.String, Schema.Struct({ name: OptionalTextSchema }))),
-  ),
+  subtitle: lenientOptional(TextListSchema),
+  tags_name_list: lenientOptional(Schema.Record(Schema.String, NamedValueSchema)),
+  title: lenientOptional(Schema.Struct({ rendered: OptionalTextSchema })),
+  venue: lenientOptional(Schema.Record(Schema.String, Schema.Struct({ name: OptionalTextSchema }))),
 });
 const AgendaLxEventsPayloadSchema = Schema.Array(Schema.Unknown);
 const decodeAgendaLxEvent = Schema.decodeUnknownOption(AgendaLxEventSchema);

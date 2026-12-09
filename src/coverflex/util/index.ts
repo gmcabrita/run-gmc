@@ -1,6 +1,8 @@
 import { Clock, Effect, Schema } from "effect";
 import { HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 import type { HttpClientError } from "effect/http";
+import { ensureOk } from "@platform/http";
+import type { UpstreamStatusError } from "@platform/http";
 import { GenericCacheKv } from "@platform/Kv";
 import type { KvError } from "@platform/Kv";
 import { WorkerEnv } from "@platform/WorkerEnv";
@@ -84,11 +86,7 @@ const refreshSession = Effect.fn("coverflex.refreshSession")(function* (refreshT
   const response = yield* HttpClient.post(
     "https://menhir-api.coverflex.com/api/employee/sessions/renew",
     { headers: { ...SESSION_HEADERS, authorization: `Bearer ${refreshToken}` } },
-  );
-
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new CoverflexError({ message: `Refresh failed: ${response.status}` });
-  }
+  ).pipe(Effect.flatMap(ensureOk((response) => `Refresh failed: ${response.status}`)));
 
   return toCoverflexAuthResponse(
     yield* HttpClientResponse.schemaBodyJson(CoverflexRenewResponseSchema)(response),
@@ -110,18 +108,18 @@ const loginWithCredentials = Effect.fn("coverflex.loginWithCredentials")(functio
       ),
       headers: SESSION_HEADERS,
     },
-  );
-
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new CoverflexError({ message: `Login failed: ${response.status}` });
-  }
+  ).pipe(Effect.flatMap(ensureOk((response) => `Login failed: ${response.status}`)));
 
   return yield* HttpClientResponse.schemaBodyJson(CoverflexAuthResponseSchema)(response);
 });
 
 export const getAuthenticationToken: Effect.Effect<
   string,
-  CoverflexError | KvError | HttpClientError.HttpClientError | Schema.SchemaError,
+  | CoverflexError
+  | KvError
+  | HttpClientError.HttpClientError
+  | Schema.SchemaError
+  | UpstreamStatusError,
   HttpClient.HttpClient | GenericCacheKv | WorkerEnv
 > = Effect.gen(function* () {
   const kv = yield* GenericCacheKv;

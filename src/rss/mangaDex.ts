@@ -2,6 +2,7 @@ import { Effect, Option, Schema } from "effect";
 import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { isValidRSSEntry, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk, strictJson } from "@platform/http";
 
 const MANGADEX_API_URL = "https://api.mangadex.org";
 const MANGADEX_SITE_URL = "https://mangadex.org";
@@ -27,7 +28,7 @@ export interface MangaDexFeedConfig {
   mangaTitle: string;
 }
 
-const OptionalTextSchema = lenientOptional(Schema.NullOr(Schema.String));
+const OptionalTextSchema = lenientOptional(Schema.String);
 const MangaDexRelationshipSchema = Schema.Struct({
   attributes: Schema.Struct({
     name: Schema.String,
@@ -58,11 +59,6 @@ const decodeFeedData = Schema.decodeUnknownOption(MangaDexFeedDataSchema);
 
 export type MangaDexFeedPayload = typeof MangaDexFeedPayloadSchema.Type;
 type MangaDexChapterPayload = typeof MangaDexChapterPayloadSchema.Type;
-
-export class MangaDexError extends Schema.TaggedError<
-  MangaDexError,
-  { readonly brand: unique symbol }
->()("MangaDexError", { message: Schema.String }) {}
 
 interface MangaDexChapter {
   chapter?: string;
@@ -218,11 +214,9 @@ export const getMangaDexFeed = Effect.fn("mangaDex.getFeed")(function* (
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new MangaDexError({ message: `MangaDex request failed: ${response.status}` });
-  }
+  yield* ensureOk(response, () => `MangaDex request failed: ${response.status}`);
 
-  const payload = decodeFeedPayload(yield* response.json);
+  const payload = decodeFeedPayload(yield* strictJson(response));
   return parseMangaDexFeed(
     Option.getOrElse(payload, () => EMPTY_MANGADEX_PAYLOAD),
     config,

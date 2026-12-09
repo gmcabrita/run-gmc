@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { decodeHtmlEntities, isValidRSSEntry } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
 
 const BASE_URL = "https://www.ft.com/media";
 const FT_ORIGIN = "https://www.ft.com";
@@ -236,9 +237,7 @@ export const get = Effect.gen(function* () {
   const relay = yield* RelayHttpClient;
   const response = yield* relay.get(BASE_URL, { headers: REQUEST_HEADERS });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new FtMediaError({ message: `FT media request failed: ${response.status}` });
-  }
+  yield* ensureOk(response, () => `FT media request failed: ${response.status}`);
 
   const streamList = findStreamList(yield* response.text);
   if (streamList === undefined) {

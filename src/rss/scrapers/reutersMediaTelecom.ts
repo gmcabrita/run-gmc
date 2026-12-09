@@ -1,7 +1,8 @@
 import { Effect, Option, Schema } from "effect";
 import { RelayHttpClient } from "@platform/RelayHttpClient";
-import { isValidRSSEntry, WHATSAPP_USER_AGENT } from "@rss/common";
+import { isValidRSSEntry, WHATSAPP_USER_AGENT, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk, strictJson } from "@platform/http";
 
 const SITE_URL = "https://www.reuters.com";
 const SECTION_PATH = "/business/media-telecom/";
@@ -30,9 +31,7 @@ const API_QUERY = {
   website: "reuters",
 };
 
-const OptionalTextSchema = Schema.optional(
-  Schema.NullishOr(Schema.String).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined))),
-);
+const OptionalTextSchema = lenientOptional(Schema.String);
 const ReutersThumbnailSchema = Schema.Struct({
   url: Schema.String,
 });
@@ -167,21 +166,12 @@ export function parse(payload: ReutersApiPayload): RSSData {
   };
 }
 
-export class ReutersMediaTelecomError extends Schema.TaggedError<
-  ReutersMediaTelecomError,
-  { readonly brand: unique symbol }
->()("ReutersMediaTelecomError", { message: Schema.String }) {}
-
 export const get = Effect.gen(function* () {
   const relay = yield* RelayHttpClient;
   const response = yield* relay.get(buildApiUrl(), { headers: REQUEST_HEADERS });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new ReutersMediaTelecomError({
-      message: `Reuters request failed: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `Reuters request failed: ${response.status}`);
 
-  const payload = decodeApiPayload(yield* response.json);
+  const payload = decodeApiPayload(yield* strictJson(response));
   return parse(Option.getOrElse(payload, () => EMPTY_REUTERS_PAYLOAD));
 }).pipe(Effect.withSpan("reutersMediaTelecom.get"));

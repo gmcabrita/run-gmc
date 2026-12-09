@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { consume, decodeHtmlEntities, WHATSAPP_USER_AGENT } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
 
 const SITE_ORIGIN = "https://www.campaignlive.co.uk";
 const SECTION_URLS = [`${SITE_ORIGIN}/news`];
@@ -192,11 +193,7 @@ const scrapeSection = Effect.fn("campaignLive.scrapeSection")(function* (url: st
   const relay = yield* RelayHttpClient;
   const response = yield* relay.get(url, { headers: REQUEST_HEADERS });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new CampaignLiveError({
-      message: `Campaign request failed for ${url}: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `Campaign request failed for ${url}: ${response.status}`);
 
   const html = yield* response.text;
   const entries = yield* Effect.promise(() => parseSection(html));

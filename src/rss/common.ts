@@ -1,11 +1,20 @@
-import { Effect, Schema } from "effect";
+import { Effect, Schema, SchemaTransformation } from "effect";
 import type { RSSEntry } from "@rss/types";
 
-// An optional field that decodes to `undefined` when its value is invalid, so
-// one malformed field does not drop the whole item.
+// An optional field that decodes to `undefined` when it is `null` or invalid,
+// so one malformed field does not drop the whole item.
 export const lenientOptional = <S extends Schema.Top>(schema: S) =>
   Schema.optional(
-    Schema.UndefinedOr(schema).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined))),
+    Schema.NullishOr(schema).pipe(
+      Schema.decodeTo(
+        Schema.UndefinedOr(Schema.toType(schema)),
+        SchemaTransformation.transform<S["Type"] | undefined, S["Type"] | null | undefined>({
+          decode: (value) => value ?? undefined,
+          encode: (value) => value,
+        }),
+      ),
+      Schema.catchDecoding(() => Effect.succeedSome(undefined)),
+    ),
   );
 
 export const USERAGENT =
@@ -64,6 +73,44 @@ export function stripInvalidXmlChars(value: string) {
       );
     })
     .join("");
+}
+
+const isBytes = Schema.is(Schema.Uint8Array);
+
+// Runs `rewriter` over a live body and rethrows a failure of that body only after
+// the rewriter has handled everything read before it, so callers can keep a
+// partial page. Ending the rewritten stream cleanly also keeps workerd from
+// reporting the body failure as an unhandled rejection.
+export async function rewriteLiveBody(rewriter: HTMLRewriter, response: Response): Promise<void> {
+  if (!response.body) {
+    throw new Error("Missing response body");
+  }
+
+  const reader: ReadableStreamDefaultReader<unknown> = response.body.getReader();
+  let failure: { readonly error: unknown } | undefined;
+  const source = new ReadableStream<Uint8Array>({
+    cancel: (reason) => reader.cancel(reason),
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          controller.close();
+        } else if (isBytes(value)) {
+          controller.enqueue(value);
+        } else {
+          throw new TypeError("Response body chunk is not a Uint8Array");
+        }
+      } catch (error) {
+        failure = { error };
+        controller.close();
+      }
+    },
+  });
+
+  await consume(rewriter.transform(new Response(source)).body);
+  if (failure) {
+    throw failure.error;
+  }
 }
 
 export async function consume(stream: ReadableStream | null) {

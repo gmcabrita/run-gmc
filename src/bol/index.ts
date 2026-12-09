@@ -1,6 +1,7 @@
 import { Cause, Effect, Exit, Option, Schema } from "effect";
 import { HttpClient } from "effect/http";
 import { Mailer } from "@email";
+import { ensureOk } from "@platform/http";
 import { USERAGENT } from "@rss/common";
 import { BOL_WATCHES } from "./watches";
 
@@ -159,20 +160,15 @@ export function buildBolEmail(watch: BolWatch, event: BolEvent) {
   return { body, subject };
 }
 
-export class BolError extends Schema.TaggedError<BolError, { readonly brand: unique symbol }>()(
-  "BolError",
-  { message: Schema.String },
-) {}
-
+// The timeout covers the body read too, so a page that stalls mid-body still fails.
 const fetchBolPage = Effect.fn("bol.fetchPage")(function* (url: string) {
   const response = yield* HttpClient.get(url, {
     headers: { accept: "text/html", "user-agent": USERAGENT },
-  }).pipe(Effect.timeout(BOL_REQUEST_TIMEOUT));
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new BolError({ message: `BOL request failed with ${response.status}: ${url}` });
-  }
+  }).pipe(
+    Effect.flatMap(ensureOk((response) => `BOL request failed with ${response.status}: ${url}`)),
+  );
   return yield* response.text;
-});
+}, Effect.timeout(BOL_REQUEST_TIMEOUT));
 
 // Groups watches by page URL so each page is requested once per run.
 // URLs are normalized, so "https://x.bol.pt" and "https://x.bol.pt/" share a group.

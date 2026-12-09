@@ -1,7 +1,8 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { USERAGENT, consume, decodeHtmlEntities } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
 
 const PAGE_URL = "https://www.parlamento.pt/sites/COM/XVIILeg/12CCCJD/Paginas/Default.aspx";
 const SECTIONS = new Map([
@@ -151,22 +152,13 @@ export async function parseParlamentoCccjd(html: string): Promise<RSSData> {
   };
 }
 
-export class ParlamentoCccjdError extends Schema.TaggedError<
-  ParlamentoCccjdError,
-  { readonly brand: unique symbol }
->()("ParlamentoCccjdError", { message: Schema.String }) {}
-
 /** Fetches the Parliament CCCJD homepage through the HTTP relay; direct Worker requests fail. */
 export const getParlamentoCccjd = Effect.gen(function* () {
   const relay = yield* RelayHttpClient;
   const response = yield* relay.get(PAGE_URL, {
     headers: { accept: "text/html", "user-agent": USERAGENT },
   });
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new ParlamentoCccjdError({
-      message: `Parlamento CCCJD request failed: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `Parlamento CCCJD request failed: ${response.status}`);
   const html = yield* response.text;
   return yield* Effect.promise(() => parseParlamentoCccjd(html));
 }).pipe(Effect.withSpan("parlamentoCccjd.get"));

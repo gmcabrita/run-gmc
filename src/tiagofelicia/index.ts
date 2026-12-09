@@ -126,9 +126,10 @@ export const handleInvoiceEmail = Effect.fn("tiagofelicia.handleInvoiceEmail")(f
 
   const notRead: Array<string> = [];
   for (const file of files) {
-    const exit = yield* Effect.exit(simulate(file.content));
+    // Sending the report is inside the boundary too: if it fails, the
+    // failure email below still carries the invoice.
+    const exit = yield* Effect.exit(Effect.flatMap(simulate(file.content), sendSimulationEmail));
     if (Exit.isSuccess(exit)) {
-      yield* sendSimulationEmail(exit.value);
       return;
     }
     const error = Cause.squash(exit.cause);

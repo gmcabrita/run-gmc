@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamStatusError } from "@platform/http";
 import { makeTestLayer, runTest } from "../../testing";
-import { PressGazetteError, get, parse } from "./pressGazetteLatest";
+import { get, parse } from "./pressGazetteLatest";
 import html from "./__fixtures__/press-gazette-latest.html";
 
 const BASE_URL = "https://pressgazette.co.uk/all-articles/";
@@ -68,7 +69,7 @@ describe("pressGazetteLatest scraper", () => {
 
     const error = await runTest(Effect.flip(get), relayLayer);
 
-    expect(error).toBeInstanceOf(PressGazetteError);
+    expect(error).toBeInstanceOf(UpstreamStatusError);
     expect(error.message).toBe("Press Gazette request failed: 503");
   });
 });

@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamStatusError } from "@platform/http";
 import { runTest } from "../../testing";
-import { PublicoMediaError, get, parseApiResponse } from "./publicoMedia";
+import { get, parseApiResponse } from "./publicoMedia";
 
 const API_URL = "https://www.publico.pt/api/list/media?page=1&size=20";
 
@@ -150,7 +151,7 @@ describe("publicoMedia scraper", () => {
 
     const error = await runTest(Effect.flip(get));
 
-    expect(error).toBeInstanceOf(PublicoMediaError);
+    expect(error).toBeInstanceOf(UpstreamStatusError);
     expect(error.message).toBe("Público media request failed: 500");
   });
 });

@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Cause, Effect, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { SelfFetch } from "@platform/SelfFetch";
 import { WorkerEnv } from "@platform/WorkerEnv";
@@ -29,9 +29,10 @@ const sendHarkPayload = Effect.fn("healthcheck.sendHarkPayload")(function* (
     return yield* new HarkWebhookError({ message: "Healthcheck Hark webhook URL is empty" });
   }
   const client = yield* HttpClient.HttpClient;
-  const response = yield* client.execute(
-    HttpClientRequest.post(webhookUrl).pipe(HttpClientRequest.bodyJsonUnsafe(payload)),
-  );
+  // The webhook secret is part of the URL, which a client span would record.
+  const response = yield* client
+    .execute(HttpClientRequest.post(webhookUrl).pipe(HttpClientRequest.bodyJsonUnsafe(payload)))
+    .pipe(Effect.provideService(HttpClient.TracerDisabledWhen, () => true));
   if (response.status < 200 || response.status >= 300) {
     return yield* new HarkWebhookError({
       message: `Hark webhook failed with ${response.status}`,
@@ -89,5 +90,9 @@ export const runRssHealthcheckAndReport = Effect.fn("healthcheck.run")(
 
     return summary;
   },
-  Effect.tapCause(() => reportHarkPayload(getHarkHealthcheckErrorPayload("Internal Server Error"))),
+  Effect.tapCause((cause) =>
+    Cause.hasInterruptsOnly(cause)
+      ? Effect.void
+      : reportHarkPayload(getHarkHealthcheckErrorPayload("Internal Server Error")),
+  ),
 );

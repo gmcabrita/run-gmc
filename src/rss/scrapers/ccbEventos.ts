@@ -1,7 +1,8 @@
-import { Effect, Option, Schema } from "effect";
-import { HttpBody, HttpClient, HttpClientResponse } from "effect/http";
+import { Effect } from "effect";
+import { HttpBody, HttpClient } from "effect/http";
 import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk, statusText } from "@platform/http";
 
 const BASE_URL = "https://www.ccb.pt/eventos/";
 const AJAX_URL = "https://www.ccb.pt/wp-admin/admin-ajax.php";
@@ -259,11 +260,6 @@ export async function parse(html: string): Promise<RSSData> {
   };
 }
 
-export class CcbEventosError extends Schema.TaggedError<
-  CcbEventosError,
-  { readonly brand: unique symbol }
->()("CcbEventosError", { message: Schema.String }) {}
-
 export const get = Effect.gen(function* () {
   const response = yield* HttpClient.post(AJAX_URL, {
     body: HttpBody.urlParams({
@@ -275,15 +271,7 @@ export const get = Effect.gen(function* () {
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    const statusText = Option.match(HttpClientResponse.toWeb(response), {
-      onNone: () => "",
-      onSome: (web) => web.statusText,
-    });
-    return yield* new CcbEventosError({
-      message: `${response.status}: ${statusText} - ${AJAX_URL}`,
-    });
-  }
+  yield* ensureOk(response, () => `${response.status}: ${statusText(response)} - ${AJAX_URL}`);
 
   const html = yield* response.text;
   return yield* Effect.promise(() => parse(html));

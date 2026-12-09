@@ -1,7 +1,8 @@
-import { Effect, Option, Schema } from "effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { Effect } from "effect";
+import { HttpClient } from "effect/http";
 import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk, statusText } from "@platform/http";
 
 const SITE_ORIGIN = "https://www.culturgest.pt";
 const BASE_URL = new URL("/pt/programacao/por-evento/", SITE_ORIGIN).href;
@@ -326,11 +327,6 @@ export async function parse(html: string): Promise<RSSData> {
   };
 }
 
-export class CulturgestEventosError extends Schema.TaggedError<
-  CulturgestEventosError,
-  { readonly brand: unique symbol }
->()("CulturgestEventosError", { message: Schema.String }) {}
-
 export const get = Effect.gen(function* () {
   const response = yield* HttpClient.get(AJAX_URL, {
     headers: {
@@ -339,15 +335,7 @@ export const get = Effect.gen(function* () {
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    const statusText = Option.match(HttpClientResponse.toWeb(response), {
-      onNone: () => "",
-      onSome: (web) => web.statusText,
-    });
-    return yield* new CulturgestEventosError({
-      message: `${response.status}: ${statusText} - ${AJAX_URL}`,
-    });
-  }
+  yield* ensureOk(response, () => `${response.status}: ${statusText(response)} - ${AJAX_URL}`);
 
   const html = yield* response.text;
   return yield* Effect.promise(() => parse(html));

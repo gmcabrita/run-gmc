@@ -1,7 +1,8 @@
 import { Effect, Option, Schema } from "effect";
-import { Headers, HttpClient, HttpClientResponse } from "effect/http";
-import { USERAGENT, decodeHtmlEntities, isValidRSSEntry } from "@rss/common";
+import { Headers, HttpClient } from "effect/http";
+import { USERAGENT, decodeHtmlEntities, isValidRSSEntry, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk, statusText, strictJson } from "@platform/http";
 
 const BASE_URL = "https://www.viralagenda.com/pt/setubal/almada";
 const PAGE_SIZE = 30;
@@ -9,9 +10,7 @@ const MAX_PAGES = 30;
 
 // A missing or malformed optional field decodes to undefined instead of
 // rejecting the whole event.
-const OptionalTextSchema = Schema.optional(
-  Schema.NullishOr(Schema.String).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined))),
-);
+const OptionalTextSchema = lenientOptional(Schema.String);
 const CalendarDataSchema = Schema.Struct({
   endDate: OptionalTextSchema,
   endTime: OptionalTextSchema,
@@ -159,17 +158,7 @@ const fetchHtml = Effect.fn("viralAgendaAlmada.fetchHtml")(function* (url: strin
     : baseHeaders;
 
   const response = yield* HttpClient.get(url, { headers });
-  if (response.status < 200 || response.status >= 300) {
-    const statusText = Option.match(HttpClientResponse.toWeb(response), {
-      onNone: () => "",
-      onSome: (webResponse) => webResponse.statusText,
-    });
-    return yield* new ViralAgendaAlmadaError({
-      message: `${response.status}: ${statusText} - ${url}`,
-    });
-  }
-
-  return response;
+  return yield* ensureOk(response, () => `${response.status}: ${statusText(response)} - ${url}`);
 });
 
 export const get = Effect.gen(function* () {
@@ -186,7 +175,7 @@ export const get = Effect.gen(function* () {
   for (let pageIndex = 1; pageIndex < MAX_PAGES; pageIndex += 1) {
     const offset = pageIndex * PAGE_SIZE;
     const response = yield* fetchHtml(getAjaxUrl(offset, hasPastMarker, hasOngoingMarker), true);
-    const payloadResult = decodeAjaxPayload(yield* response.json);
+    const payloadResult = decodeAjaxPayload(yield* strictJson(response));
     if (Option.isNone(payloadResult)) {
       return yield* new ViralAgendaAlmadaError({
         message: "Invalid Viral Agenda pagination response",

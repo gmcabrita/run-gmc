@@ -1,8 +1,9 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamStatusError } from "@platform/http";
 import { runTest } from "../../testing";
 import html from "./__fixtures__/colossus-articles.html";
-import { ColossusArticlesError, get, parse } from "./colossusArticles";
+import { get, parse } from "./colossusArticles";
 
 const AJAX_URL = "https://colossus.com/wp/wp-admin/admin-ajax.php";
 
@@ -82,7 +83,7 @@ describe("colossusArticles scraper", () => {
 
     const error = await runTest(Effect.flip(get));
 
-    expect(error).toBeInstanceOf(ColossusArticlesError);
+    expect(error).toBeInstanceOf(UpstreamStatusError);
     expect(error.message).toBe("Colossus articles request failed: 503");
   });
 

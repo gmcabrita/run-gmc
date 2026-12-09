@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { env as testEnv } from "cloudflare:workers";
-import { Effect, Fiber, Layer } from "effect";
+import { Effect, Fiber, Layer, Random } from "effect";
 import { FetchHttpClient, HttpClientRequest } from "effect/http";
 import { TestClock } from "effect/testing";
 import { RelayHttpClient } from "./RelayHttpClient";
@@ -158,18 +158,34 @@ describe("RelayHttpClient", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("waits with backoff before retrying", () => {
+  it.effect("waits 250 ms × 2^attempt plus the random jitter between retries", () => {
     let calls = 0;
     const { layer } = makeRelay(() => {
       calls += 1;
       return new Response("bad gateway", { status: 502 });
     });
+    const callsAt = (millis: number) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(millis);
+        return calls;
+      });
     return Effect.gen(function* () {
       const relay = yield* RelayHttpClient;
       yield* relay.get("https://target.example.com/api").pipe(Effect.forkChild);
-      yield* TestClock.adjust("100 millis");
 
-      assert.strictEqual(calls, 1);
-    }).pipe(Effect.provide(layer));
+      // A random value of 0.5 adds 125 ms to each delay: 375, 625 and 1125 ms.
+      assert.strictEqual(yield* callsAt(374), 1);
+      assert.strictEqual(yield* callsAt(375), 2);
+      assert.strictEqual(yield* callsAt(999), 2);
+      assert.strictEqual(yield* callsAt(1000), 3);
+      assert.strictEqual(yield* callsAt(2124), 3);
+      assert.strictEqual(yield* callsAt(2125), 4);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(Random.Random, {
+        nextDoubleUnsafe: () => 0.5,
+        nextIntUnsafe: () => 0,
+      }),
+    );
   });
 });

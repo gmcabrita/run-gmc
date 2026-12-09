@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { USERAGENT, isValidRSSEntry } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
 
 const PAGE_URL = "https://www.marktest.com/BaremeRadioRank/";
 // The page loads its data from this file. It is JSON with an .svg extension.
@@ -26,11 +27,6 @@ export const BaremeRadioRankPayloadSchema = Schema.Record(
 
 type BaremeRadioRankPayload = typeof BaremeRadioRankPayloadSchema.Type;
 type RankRow = typeof RankRowSchema.Type;
-
-export class MarktestBaremeRadioRankError extends Schema.TaggedError<
-  MarktestBaremeRadioRankError,
-  { readonly brand: unique symbol }
->()("MarktestBaremeRadioRankError", { message: Schema.String }) {}
 
 const PORTUGUESE_MONTHS = [
   "janeiro",
@@ -132,11 +128,10 @@ export function parse(json: BaremeRadioRankPayload): RSSData {
 
 export const get = Effect.gen(function* () {
   const response = yield* HttpClient.get(DATA_URL, { headers: { "user-agent": USERAGENT } });
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new MarktestBaremeRadioRankError({
-      message: `Bareme Rádio RANK data request failed with HTTP ${response.status}`,
-    });
-  }
+  yield* ensureOk(
+    response,
+    () => `Bareme Rádio RANK data request failed with HTTP ${response.status}`,
+  );
 
   return parse(yield* HttpClientResponse.schemaBodyJson(BaremeRadioRankPayloadSchema)(response));
 }).pipe(Effect.withSpan("marktestBaremeRadioRank.get"));

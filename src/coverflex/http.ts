@@ -1,7 +1,7 @@
 import { Effect } from "effect";
-import { HttpServerResponse } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { Api } from "../api";
+import { jsonResponse, textResponse } from "@platform/responses";
 import {
   getAppleCatalogueFile,
   getCoverflexBudget,
@@ -15,7 +15,7 @@ export const CoverflexHandlers = HttpApiBuilder.group(Api, "coverflex", (handler
       .handle("getBudget", () =>
         getCoverflexBudget.pipe(
           Effect.map((budget) =>
-            HttpServerResponse.jsonUnsafe(budget, {
+            jsonResponse(budget, {
               headers: { "cache-control": "no-cache, no-store, must-revalidate" },
             }),
           ),
@@ -23,16 +23,13 @@ export const CoverflexHandlers = HttpApiBuilder.group(Api, "coverflex", (handler
         ),
       )
       .handle("getAppleCatalogue", () =>
-        getAppleCatalogueFile.pipe(Effect.map(HttpServerResponse.jsonUnsafe), Effect.orDie),
+        getAppleCatalogueFile.pipe(Effect.map(jsonResponse), Effect.orDie),
       )
       .handle("sendAppleCatalogueByEmail", () =>
-        sendAppleCatalogueByEmail.pipe(Effect.as(HttpServerResponse.text("")), Effect.orDie),
+        sendAppleCatalogueByEmail.pipe(Effect.as(textResponse("")), Effect.orDie),
       )
       .handle("sendNewDiscountsByEmail", () =>
-        sendNewCoverflexDiscountsByEmail.pipe(
-          Effect.map(HttpServerResponse.jsonUnsafe),
-          Effect.orDie,
-        ),
+        sendNewCoverflexDiscountsByEmail.pipe(Effect.map(jsonResponse), Effect.orDie),
       ),
   ),
 );

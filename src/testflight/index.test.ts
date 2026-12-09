@@ -89,8 +89,9 @@ describe("testflight", () => {
     mockFetch({ [getTestflightJoinUrl(ID)]: () => new Response("nope", { status: 503 }) });
 
     await expect(runTest(checkTestflightBeta(ID))).rejects.toMatchObject({
-      _tag: "TestflightError",
-      message: expect.stringContaining("returned 503"),
+      _tag: "UpstreamStatusError",
+      message: `TestFlight page ${getTestflightJoinUrl(ID)} returned 503`,
+      status: 503,
     });
   });
 });

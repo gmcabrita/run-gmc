@@ -1,10 +1,9 @@
+import { TEXT_CONTENT_TYPE } from "@platform/responses";
 import { Effect } from "effect";
 import { HttpServerResponse } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { Api } from "../api";
 import { icsTextToGoogleCalendarUrl } from "./index";
-
-const TEXT_CONTENT_TYPE = "text/plain; charset=UTF-8";
 
 export const Ics2GcalHandlers = HttpApiBuilder.group(Api, "ics2gcal", (handlers) =>
   Effect.succeed(

@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamStatusError } from "@platform/http";
 import { makeTestLayer, runTest } from "../../testing";
 import {
   CampaignLiveError,
@@ -112,7 +113,7 @@ describe("campaignLive scraper", () => {
 
     const error = await runTest(Effect.flip(get), relayLayer);
 
-    expect(error).toBeInstanceOf(CampaignLiveError);
+    expect(error).toBeInstanceOf(UpstreamStatusError);
     expect(error.message).toBe(
       "Campaign request failed for https://www.campaignlive.co.uk/news: 403",
     );

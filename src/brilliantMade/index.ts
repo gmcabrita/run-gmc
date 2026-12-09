@@ -1,6 +1,7 @@
 import { DateTime, Effect } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { Mailer } from "@email";
+import { cancelBody } from "@platform/http";
 import { EmailIdempotencyKv } from "@platform/Kv";
 import { USERAGENT } from "@rss/common";
 
@@ -39,6 +40,7 @@ export const checkBrilliantMadeStore = Effect.fn("brilliantMade.checkStore")(fun
   );
   const location = response.headers.location ?? null;
   const { status } = response;
+  yield* cancelBody(response);
 
   const today = DateTime.formatIsoDateUtc(yield* DateTime.now);
   const idempotencyKey = `brilliant-made-${name}-${today}`;

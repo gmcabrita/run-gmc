@@ -1,7 +1,8 @@
 import { Effect, Option, Schema } from "effect";
 import { HttpClient } from "effect/http";
-import { USERAGENT } from "@rss/common";
+import { USERAGENT, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
 
 const SITE_ORIGIN = "https://www.jn.pt";
 const SECTION_PATH = "/media";
@@ -23,12 +24,7 @@ class JnMediaError extends Schema.TaggedError<JnMediaError, { readonly brand: un
   { message: Schema.String },
 ) {}
 
-const ignoreInvalid = <S extends Schema.Top>(schema: S) =>
-  Schema.optional(Schema.NullOr(schema)).pipe(
-    Schema.catchDecoding(() => Effect.succeedSome(undefined)),
-  );
-
-const OptionalTextSchema = ignoreInvalid(Schema.String);
+const OptionalTextSchema = lenientOptional(Schema.String);
 // Next.js uses `[1, "<chunk>"]` for payload text. Other push types carry no page data.
 const NextPayloadPushSchema = Schema.Tuple([Schema.Literal(1), Schema.String]);
 const JnMediaSchema = Schema.Struct({
@@ -38,7 +34,7 @@ const JnMediaSchema = Schema.Struct({
 const JnArticleSchema = Schema.Struct({
   Abstract: OptionalTextSchema,
   Date: OptionalTextSchema,
-  Media: ignoreInvalid(Schema.Array(Schema.Unknown)),
+  Media: lenientOptional(Schema.Array(Schema.Unknown)),
   PreTitle: OptionalTextSchema,
   Title: OptionalTextSchema,
   Url: OptionalTextSchema,
@@ -65,7 +61,7 @@ const decodeNextPayloadPush = Schema.decodeUnknownOption(NextPayloadPushSchema);
 const decodeJnMedia = Schema.decodeUnknownOption(JnMediaSchema);
 const decodeJnArticle = Schema.decodeUnknownOption(JnArticleSchema);
 const decodeJnArticleList = Schema.decodeUnknownOption(JnArticleListSchema);
-const decodeJnSectionArticles = Schema.decodeUnknownOption(JnSectionArticlesSchema);
+const isJnSectionArticles = Schema.is(JnSectionArticlesSchema);
 
 type JnArticle = typeof JnArticleSchema.Type;
 
@@ -129,7 +125,10 @@ function findArticleList(jsonRows: Array<string>): ReadonlyArray<unknown> | unde
       listItems ??= Option.getOrUndefined(
         Option.map(decodeJnArticleList(value), (list) => list.Items),
       );
-      sectionArticles ??= Option.getOrUndefined(decodeJnSectionArticles(value));
+      // Keep the raw value: the decoded shape drops the fields `parseArticle` reads.
+      if (sectionArticles === undefined && isJnSectionArticles(value)) {
+        sectionArticles = value;
+      }
 
       return value;
     });
@@ -229,9 +228,7 @@ const fetchPageEntries = Effect.fn("jnMedia.fetchPageEntries")(function* (url: s
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new JnMediaError({ message: `JN media request failed: ${response.status}` });
-  }
+  yield* ensureOk(response, () => `JN media request failed: ${response.status}`);
 
   const items = findArticleList(readFlightJsonRows(readNextPayload(yield* response.text)));
   if (!items) {

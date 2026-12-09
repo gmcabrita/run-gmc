@@ -1,8 +1,9 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamStatusError } from "@platform/http";
 import { runTest } from "../../testing";
 import xml from "./__fixtures__/wsj-business-media.xml";
-import { WsjBusinessMediaError, get, parse } from "./wsjBusinessMedia";
+import { get, parse } from "./wsjBusinessMedia";
 
 describe("wsjBusinessMedia scraper", () => {
   afterEach(() => {
@@ -65,7 +66,7 @@ describe("wsjBusinessMedia scraper", () => {
 
     const error = await runTest(Effect.flip(get));
 
-    expect(error).toBeInstanceOf(WsjBusinessMediaError);
+    expect(error).toBeInstanceOf(UpstreamStatusError);
     expect(error.message).toBe("WSJ Business RSS request failed: 503");
   });
 

@@ -178,6 +178,26 @@ describe("handleInvoiceEmail", () => {
     ]);
   });
 
+  it("sends the failure email when the report email cannot be sent", async () => {
+    const sendSpy = spyOnEmails().mockRejectedValueOnce(new Error("attachment too large"));
+    const simulate = vi.fn<SimulateInvoice>(() => Effect.succeed(SIMULATION));
+
+    await runTest(
+      handleInvoiceEmail(
+        {
+          from: GMAIL_FORWARD_SENDER,
+          raw: rawEmail([{ content: INVOICE_PDF, filename: "FT1.pdf" }]),
+        },
+        simulate,
+      ),
+    );
+
+    const [report, failure] = sentEmails(sendSpy);
+    expect(report.subject).toBe("Simulação de eletricidade: 21/10/2026 a 20/11/2026");
+    expect(failure.subject).toBe("Simulação de eletricidade falhou: Fatura novembro");
+    expect(failure.attachments?.map(attachmentBytes)).toEqual([INVOICE_PDF]);
+  });
+
   it("sends the failure email when the simulation dies unexpectedly", async () => {
     const sendSpy = spyOnEmails();
     const simulate = vi.fn<SimulateInvoice>(() => Effect.die(new Error("browser crashed")));

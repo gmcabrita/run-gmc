@@ -1,6 +1,7 @@
 import { Effect, Option, Predicate, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { Mailer } from "@email";
+import { ensureOk } from "@platform/http";
 import { GenericCacheKv } from "@platform/Kv";
 import { escapeHtml } from "@rss/render";
 import { CoverflexError, getAuthenticationToken } from "./util";
@@ -104,12 +105,9 @@ const fetchCoverflexDiscounts = Effect.gen(function* () {
       "x-coverflex-language": "pt-PT",
       "x-coverflex-version": "1.869.0",
     },
-  });
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new CoverflexError({
-      message: `Coverflex discounts returned ${response.status}`,
-    });
-  }
+  }).pipe(
+    Effect.flatMap(ensureOk((response) => `Coverflex discounts returned ${response.status}`)),
+  );
   const { list } = (yield* HttpClientResponse.schemaBodyJson(CoverflexDiscountsResponseSchema)(
     response,
   )).discounts;
@@ -128,12 +126,9 @@ const fetchCoverflexTranslations = Effect.gen(function* () {
       origin: "https://my.coverflex.com",
       referer: "https://my.coverflex.com/",
     },
-  });
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new CoverflexError({
-      message: `Coverflex translations returned ${response.status}`,
-    });
-  }
+  }).pipe(
+    Effect.flatMap(ensureOk((response) => `Coverflex translations returned ${response.status}`)),
+  );
   return yield* HttpClientResponse.schemaBodyJson(CoverflexTranslationsSchema)(response);
 }).pipe(Effect.withSpan("coverflex.fetchTranslations"));
 

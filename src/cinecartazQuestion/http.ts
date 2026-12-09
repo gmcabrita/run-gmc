@@ -1,8 +1,8 @@
 import { Effect } from "effect";
-import { HttpServerResponse } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { Api } from "../api";
 import { sendCinecartazQuestionsByEmail } from "./index";
+import { jsonResponse } from "@platform/responses";
 
 export const CinecartazQuestionHandlers = HttpApiBuilder.group(
   Api,
@@ -12,7 +12,7 @@ export const CinecartazQuestionHandlers = HttpApiBuilder.group(
       handlers.handle("sendPassatempoQuestionsByEmail", () =>
         sendCinecartazQuestionsByEmail.pipe(
           Effect.map((results) =>
-            HttpServerResponse.jsonUnsafe(results, {
+            jsonResponse(results, {
               contentType: "application/json; charset=utf-8",
             }),
           ),

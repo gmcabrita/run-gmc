@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, References } from "effect";
 import { HttpClient, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { WorkerEnv } from "@platform/WorkerEnv";
@@ -32,7 +32,7 @@ export const SystemHandlers = HttpApiBuilder.group(Api, "system", (handlers) =>
           yield* Effect.log("Normal log!");
           yield* Effect.logError("Error log!");
           return "Logged something!";
-        }),
+        }).pipe(Effect.provideService(References.MinimumLogLevel, "Debug")),
       )
       .handle("sentryDebugTracing", () =>
         HttpClient.get("https://goncalo.mendescabrita.com").pipe(

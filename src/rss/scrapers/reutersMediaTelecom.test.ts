@@ -1,13 +1,17 @@
+import { env } from "cloudflare:workers";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamStatusError } from "@platform/http";
 import { makeTestLayer, runTest } from "../../testing";
-import { ReutersMediaTelecomError, get, parse } from "./reutersMediaTelecom";
+import { makeWorker } from "../../worker";
+import { get, parse } from "./reutersMediaTelecom";
 import json from "./__fixtures__/reuters-media-telecom.json";
 
-const relayLayer = makeTestLayer({
+const relayEnv = {
   HTTP_RELAY_TOKEN: "relay-token",
   HTTP_RELAY_URL: "https://relay.example.com",
-});
+};
+const relayLayer = makeTestLayer(relayEnv);
 
 function sentHeaders(call: Parameters<typeof fetch> | undefined): Headers {
   return new Headers(call?.[1]?.headers);
@@ -115,7 +119,35 @@ describe("reutersMediaTelecom get", () => {
 
     const error = await runTest(Effect.flip(get), relayLayer);
 
-    expect(error).toBeInstanceOf(ReutersMediaTelecomError);
+    expect(error).toBeInstanceOf(UpstreamStatusError);
     expect(error.message).toBe("Reuters request failed: 401");
+  });
+});
+
+describe("reutersMediaTelecom endpoint", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("sends the request through the relay with the WhatsApp client headers", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(json));
+
+    const response = await makeWorker({ ...env, ...relayEnv }).fetch(
+      new Request("https://run.gmcabrita.com/rss.reutersMediaTelecom"),
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("application/rss+xml; charset=utf-8");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const call = fetchSpy.mock.calls[0];
+    expect(new Request(call[0]).url).toMatch(
+      /^https:\/\/relay\.example\.com\/https:\/\/www\.reuters\.com\/pf\/api\//,
+    );
+    const headers = sentHeaders(call);
+    expect(headers.get("authorization")).toBe("Bearer relay-token");
+    expect(headers.get("user-agent")).toBe("WhatsApp/2.23.20.0");
+    expect(headers.get("accept")).toBe("*/*");
+    expect(headers.get("accept-language")).toBe("en-US,en;q=0.9");
+    expect(headers.get("x-relay-client")).toBe("plain");
   });
 });

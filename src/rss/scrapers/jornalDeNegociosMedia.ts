@@ -1,8 +1,10 @@
 import { Effect, Option, Result, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import type { HttpClientError } from "effect/http";
-import { USERAGENT, consume, isValidRSSEntry } from "@rss/common";
+import { USERAGENT, isValidRSSEntry, rewriteLiveBody, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
+import type { UpstreamStatusError } from "@platform/http";
 
 const SITE_ORIGIN = "https://www.jornaldenegocios.pt";
 const SECTION_PATH = "/empresas/media";
@@ -13,11 +15,9 @@ const FIRST_PAGE_URL = new URL(
   SITE_ORIGIN,
 ).href;
 const REQUEST_RETRY_COUNT = 3;
-const ignoreInvalid = <S extends Schema.Top>(schema: S) =>
-  Schema.optional(schema).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined)));
 const RetryableFailureSchema = Schema.Struct({
-  message: ignoreInvalid(Schema.String),
-  retryable: ignoreInvalid(Schema.Boolean),
+  message: lenientOptional(Schema.String),
+  retryable: lenientOptional(Schema.Boolean),
 });
 const decodeRetryableFailure = Schema.decodeUnknownOption(RetryableFailureSchema);
 
@@ -29,7 +29,7 @@ class JornalDeNegociosError extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
-type LoadPageError = JornalDeNegociosError | HttpClientError.HttpClientError;
+type LoadPageError = JornalDeNegociosError | HttpClientError.HttpClientError | UpstreamStatusError;
 type RetryableFailure = typeof RetryableFailureSchema.Type;
 
 interface DraftEntry extends RSSEntry {
@@ -113,11 +113,7 @@ const fetchPage = Effect.fn("jornalDeNegociosMedia.fetchPage")(function* (url: s
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new JornalDeNegociosError({
-      message: `Jornal de Negocios request failed: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `Jornal de Negocios request failed: ${response.status}`);
 
   // The page is parsed while it streams, so a connection lost midway still
   // yields the entries read until then.
@@ -220,13 +216,8 @@ async function parsePageWithFallback(
       },
     });
 
-  const body = rewriter.transform(response).body;
-  if (!body) {
-    throw new Error("Missing response body");
-  }
-
   try {
-    await consume(body);
+    await rewriteLiveBody(rewriter, response);
   } catch (error) {
     const failure = decodeRetryableFailure(error);
     if (Option.isNone(failure) || !isRetryableFailure(failure.value) || draftEntries.length === 0) {

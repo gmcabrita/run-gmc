@@ -2,6 +2,7 @@ import { Effect, Option, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { extractTextItems } from "unpdf";
 import { Mailer } from "@email";
+import { ensureOk } from "@platform/http";
 import { GenericCacheKv } from "@platform/Kv";
 import { escapeHtml } from "@rss/render";
 import { CoverflexError, getAuthenticationToken } from "./util";
@@ -84,12 +85,11 @@ export const getAppleCatalogueFile = Effect.gen(function* () {
 const downloadAppleCatalogue = Effect.fn("coverflex.downloadAppleCatalogue")(function* (
   url: string,
 ) {
-  const response = yield* HttpClient.get(url);
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new CoverflexError({
-      message: `Coverflex Apple catalogue download returned ${response.status}`,
-    });
-  }
+  const response = yield* HttpClient.get(url).pipe(
+    Effect.flatMap(
+      ensureOk((response) => `Coverflex Apple catalogue download returned ${response.status}`),
+    ),
+  );
   return yield* response.arrayBuffer;
 });
 

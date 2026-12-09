@@ -74,14 +74,28 @@ describe("worker HTTP API", () => {
   it("answers 500 when a scraper fails", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("network down"));
 
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
     const response = await worker().fetch(new Request(`${ORIGIN}/rss.nimas`));
 
     expect(response.status).toBe(500);
+    expect(await response.text()).toBe("Internal Server Error");
   });
 
   it("answers 404 for unknown routes", async () => {
     const response = await worker().fetch(new Request(`${ORIGIN}/does-not-exist`));
 
     expect(response.status).toBe(404);
+    expect(response.headers.get("Content-Type")).toBe("text/plain; charset=UTF-8");
+    expect(await response.text()).toBe("404 Not Found");
+  });
+
+  it("matches paths exactly, without trailing-slash or case aliases", async () => {
+    const paths = ["/rss.nimas/", "/RSS.nimas", "/bol.sendeventsbyemail"];
+    const statuses = await Promise.all(
+      paths.map(async (path) => (await worker().fetch(new Request(`${ORIGIN}${path}`))).status),
+    );
+
+    expect(statuses).toEqual([404, 404, 404]);
   });
 });

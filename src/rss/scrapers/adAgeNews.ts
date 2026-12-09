@@ -17,28 +17,24 @@ const StoryFeedSectionSchema = Schema.Struct({
     ),
   ),
 });
-const OptionalTextSchema = lenientOptional(Schema.NullOr(Schema.String));
+const OptionalTextSchema = lenientOptional(Schema.String);
 const AdAgeEntrySchema = Schema.Struct({
   canonical_url: OptionalTextSchema,
-  description: lenientOptional(Schema.NullOr(Schema.Struct({ basic: OptionalTextSchema }))),
+  description: lenientOptional(Schema.Struct({ basic: OptionalTextSchema })),
   display_date: OptionalTextSchema,
   first_publish_date: OptionalTextSchema,
-  headlines: lenientOptional(Schema.NullOr(Schema.Struct({ basic: OptionalTextSchema }))),
+  headlines: lenientOptional(Schema.Struct({ basic: OptionalTextSchema })),
   promo_items: lenientOptional(
-    Schema.NullOr(
-      Schema.Struct({
-        basic: lenientOptional(Schema.NullOr(Schema.Struct({ url: OptionalTextSchema }))),
-      }),
-    ),
+    Schema.Struct({
+      basic: lenientOptional(Schema.Struct({ url: OptionalTextSchema })),
+    }),
   ),
   publish_date: OptionalTextSchema,
   website_url: OptionalTextSchema,
   websites: lenientOptional(
-    Schema.NullOr(
-      Schema.Struct({
-        adage: lenientOptional(Schema.NullOr(Schema.Struct({ website_url: OptionalTextSchema }))),
-      }),
-    ),
+    Schema.Struct({
+      adage: lenientOptional(Schema.Struct({ website_url: OptionalTextSchema })),
+    }),
   ),
 });
 

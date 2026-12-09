@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamStatusError } from "@platform/http";
 import { runTest } from "../../testing";
-import { PopMartNewArrivalsError, get, parse } from "./popMartNewArrivals";
+import { get, parse } from "./popMartNewArrivals";
 
 const API_URL = "https://prod-uk-online-api.popmart.com/rpc/ec/spu/findNewProductCalendar";
 
@@ -112,7 +113,7 @@ describe("popMartNewArrivals scraper", () => {
 
     const error = await runTest(Effect.flip(get));
 
-    expect(error).toBeInstanceOf(PopMartNewArrivalsError);
+    expect(error).toBeInstanceOf(UpstreamStatusError);
     expect(error.message).toBe("POP MART new arrivals request failed: 403");
   });
 });

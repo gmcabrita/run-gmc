@@ -1,8 +1,9 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamStatusError } from "@platform/http";
 import { runTest } from "../../testing";
 import html from "./__fixtures__/observador-media.html";
-import { ObservadorMediaError, get, parsePage } from "./observadorMedia";
+import { get, parsePage } from "./observadorMedia";
 
 const PAGE_URL = "https://observador.pt/seccao/sociedade/media/";
 
@@ -67,7 +68,7 @@ describe("observadorMedia scraper", () => {
 
     const error = await runTest(Effect.flip(get));
 
-    expect(error).toBeInstanceOf(ObservadorMediaError);
+    expect(error).toBeInstanceOf(UpstreamStatusError);
     expect(error.message).toBe("Observador request failed: 503");
   });
 });

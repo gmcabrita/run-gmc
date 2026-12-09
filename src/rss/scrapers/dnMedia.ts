@@ -1,7 +1,8 @@
 import { Effect, Option, Schema } from "effect";
 import { HttpClient } from "effect/http";
-import { USERAGENT } from "@rss/common";
+import { USERAGENT, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk, strictJson } from "@platform/http";
 
 const SITE_ORIGIN = "https://www.dn.pt";
 const BASE_URL = `${SITE_ORIGIN}/media-geral`;
@@ -9,18 +10,8 @@ const ASSET_ORIGIN = "https://media.assettype.com";
 const API_URL =
   "https://www.dn.pt/api/v1/collections/media-geral?item-type=story&offset=0&limit=20";
 
-class DnMediaError extends Schema.TaggedError<DnMediaError, { readonly brand: unique symbol }>()(
-  "DnMediaError",
-  { message: Schema.String },
-) {}
-
-const ignoreInvalid = <S extends Schema.Top>(schema: S) =>
-  Schema.optional(Schema.NullOr(schema)).pipe(
-    Schema.catchDecoding(() => Effect.succeedSome(undefined)),
-  );
-
-const OptionalTextSchema = ignoreInvalid(Schema.String);
-const OptionalTimestampSchema = ignoreInvalid(Schema.Finite);
+const OptionalTextSchema = lenientOptional(Schema.String);
+const OptionalTimestampSchema = lenientOptional(Schema.Finite);
 const DnStorySchema = Schema.Struct({
   "first-published-at": OptionalTimestampSchema,
   headline: OptionalTextSchema,
@@ -144,10 +135,8 @@ export const get = Effect.gen(function* () {
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new DnMediaError({ message: `DN media request failed: ${response.status}` });
-  }
+  yield* ensureOk(response, () => `DN media request failed: ${response.status}`);
 
-  const payload = decodeDnApiPayload(yield* response.json);
+  const payload = decodeDnApiPayload(yield* strictJson(response));
   return parse(Option.getOrElse(payload, () => EMPTY_DN_PAYLOAD));
 });

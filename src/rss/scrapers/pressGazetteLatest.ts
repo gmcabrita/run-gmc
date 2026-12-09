@@ -1,7 +1,8 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { consume, decodeHtmlEntities } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
 
 const SITE_ORIGIN = "https://pressgazette.co.uk";
 const BASE_URL = `${SITE_ORIGIN}/all-articles/`;
@@ -118,11 +119,6 @@ export async function parse(html: string): Promise<RSSData> {
   };
 }
 
-export class PressGazetteError extends Schema.TaggedError<
-  PressGazetteError,
-  { readonly brand: unique symbol }
->()("PressGazetteError", { message: Schema.String }) {}
-
 export const get = Effect.gen(function* () {
   const relay = yield* RelayHttpClient;
   const response = yield* relay.get(REQUEST_URL, {
@@ -132,11 +128,7 @@ export const get = Effect.gen(function* () {
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new PressGazetteError({
-      message: `Press Gazette request failed: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `Press Gazette request failed: ${response.status}`);
 
   const html = yield* response.text;
   return yield* Effect.promise(() => parse(html));

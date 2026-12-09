@@ -181,6 +181,15 @@ describe("dnMedia scraper", () => {
     await expect(runTest(get)).resolves.toMatchObject({ entries: [] });
   });
 
+  it("fails on an empty API body", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(""));
+
+    await expect(runTest(get)).rejects.toMatchObject({
+      _tag: "HttpClientError",
+      reason: { _tag: "DecodeError" },
+    });
+  });
+
   it("reports failed API requests", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 503 }));
 

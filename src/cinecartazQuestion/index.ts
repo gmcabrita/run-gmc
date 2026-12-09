@@ -1,6 +1,7 @@
-import { Cause, Effect, Exit, Schema } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { HttpClient } from "effect/http";
 import { Mailer } from "@email";
+import { ensureOk } from "@platform/http";
 import { USERAGENT, consume, decodeHtmlEntities } from "@rss/common";
 import { parse as parseCinecartazPassatempos } from "../rss/scrapers/cinecartaz";
 
@@ -88,23 +89,15 @@ export function buildCinecartazQuestionEmail(url: string, status: CinecartazQues
   };
 }
 
-export class CinecartazQuestionError extends Schema.TaggedError<
-  CinecartazQuestionError,
-  { readonly brand: unique symbol }
->()("CinecartazQuestionError", { message: Schema.String }) {}
-
 const fetchCinecartazPage = Effect.fn("cinecartazQuestion.fetchPage")(function* (url: string) {
   const response = yield* HttpClient.get(url, {
     headers: {
       "Content-Type": "text/html",
       "user-agent": USERAGENT,
     },
-  });
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new CinecartazQuestionError({
-      message: `Cinecartaz page ${url} returned ${response.status}`,
-    });
-  }
+  }).pipe(
+    Effect.flatMap(ensureOk((response) => `Cinecartaz page ${url} returned ${response.status}`)),
+  );
   return yield* response.text;
 });
 

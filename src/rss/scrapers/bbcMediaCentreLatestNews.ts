@@ -2,6 +2,7 @@ import { Clock, Effect, Option, Schema } from "effect";
 import { HttpClient } from "effect/http";
 import { USERAGENT, isValidRSSEntry, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk, strictJson } from "@platform/http";
 
 const SITE_URL = "https://www.bbc.co.uk";
 const BASE_URL = "https://www.bbc.co.uk/mediacentre/latestnews";
@@ -31,11 +32,6 @@ const decodeApiPayload = Schema.decodeUnknownOption(BbcApiPayloadSchema);
 const decodeArticlePayload = Schema.decodeUnknownOption(BbcArticlePayloadSchema);
 
 type BbcArticlePayload = typeof BbcArticlePayloadSchema.Type;
-
-class BbcMediaCentreError extends Schema.TaggedError<
-  BbcMediaCentreError,
-  { readonly brand: unique symbol }
->()("BbcMediaCentreError", { message: Schema.String }) {}
 
 interface BbcMediaCentreArticle {
   description?: string;
@@ -167,12 +163,8 @@ export const get = Effect.gen(function* () {
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new BbcMediaCentreError({
-      message: `BBC Media Centre request failed: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `BBC Media Centre request failed: ${response.status}`);
 
-  const payload = yield* response.json;
+  const payload = yield* strictJson(response);
   return parse(payload, new Date(yield* Clock.currentTimeMillis));
 });

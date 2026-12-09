@@ -1,18 +1,14 @@
-import { Clock, Effect, Option, Schema, SchemaTransformation } from "effect";
+import { Clock, Effect, Schema, SchemaTransformation } from "effect";
 import { HttpClientResponse } from "effect/http";
 import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { USERAGENT, isValidRSSEntry } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
 
 const BASE_URL = "https://lbbonline.com/news?edition=international";
 // `limit=48` is the page size that the lbbonline.com news page uses.
 const API_URL = "https://lbbonline.com/api/news?edition=international&limit=48&sort=latest";
 const IMAGE_BASE_URL = "https://d3q27bh1u24u2o.cloudfront.net";
-
-class LbbOnlineError extends Schema.TaggedError<
-  LbbOnlineError,
-  { readonly brand: unique symbol }
->()("LbbOnlineError", { message: Schema.String }) {}
 
 const LbbOnlinePayloadSchema = Schema.Struct({
   items: Schema.Array(
@@ -75,13 +71,7 @@ export const get = Effect.gen(function* () {
     headers: { accept: "application/json", "user-agent": USERAGENT },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    yield* Option.match(HttpClientResponse.toWeb(response), {
-      onNone: () => Effect.void,
-      onSome: (webResponse) => Effect.promise(async () => webResponse.body?.cancel()),
-    });
-    return yield* new LbbOnlineError({ message: `LBB request failed: ${response.status}` });
-  }
+  yield* ensureOk(response, () => `LBB request failed: ${response.status}`);
 
   const json = yield* HttpClientResponse.schemaBodyJson(LbbOnlinePayloadSchema)(response);
   const now = yield* Clock.currentTimeMillis;

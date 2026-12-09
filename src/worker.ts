@@ -1,7 +1,8 @@
+import { TEXT_CONTENT_TYPE } from "@platform/responses";
 import { Effect, Layer, ManagedRuntime } from "effect";
-import { HttpRouter, HttpServer } from "effect/http";
-import { ApiLayer } from "./http";
+import { FindMyWay, HttpRouter, HttpServer } from "effect/http";
 import { SelfFetch } from "@platform/SelfFetch";
+import { ApiLayer } from "./http";
 import { makeAppLayer } from "./runtime";
 import type { AppServices } from "./runtime";
 
@@ -10,32 +11,53 @@ export interface Worker {
   readonly runtime: ManagedRuntime.ManagedRuntime<AppServices | SelfFetch, never>;
 }
 
+// Effect answers unmatched routes and defects with empty bodies; these keep the
+// text bodies the Hono app sent.
+const FALLBACK_BODIES = new Map([
+  [404, "404 Not Found"],
+  [500, "Internal Server Error"],
+]);
+
+const withFallbackBody = (response: Response): Response => {
+  const body = FALLBACK_BODIES.get(response.status);
+  if (body === undefined || response.body !== null) {
+    return response;
+  }
+  return new Response(body, {
+    headers: {
+      ...Object.fromEntries(response.headers),
+      "content-type": TEXT_CONTENT_TYPE,
+    },
+    status: response.status,
+  });
+};
+
 export const makeWorker = (env: Env): Worker => {
-  // SelfFetch calls the HTTP handler, which is built from the same layer below.
-  const handlerReady = Promise.withResolvers<(request: Request) => Promise<Response>>();
   const selfFetchLayer = Layer.succeed(SelfFetch, (request: Request) =>
-    Effect.promise(async () => (await handlerReady.promise)(request)),
+    Effect.promise(() => handle(request)),
   );
   const appLayer = Layer.mergeAll(makeAppLayer(env), selfFetchLayer);
   const runtime = ManagedRuntime.make(appLayer);
   const web = HttpRouter.toWebHandler(
     ApiLayer.pipe(Layer.provideMerge(appLayer), Layer.provide(HttpServer.layerServices)),
-    { disableLogger: true, memoMap: runtime.memoMap },
+    {
+      disableLogger: true,
+      memoMap: runtime.memoMap,
+      // Hono matched paths exactly: no case folding and no trailing-slash aliases.
+      routerConfig: FindMyWay.strictConfig,
+    },
   );
-  const fetch = (request: Request) => web.handler(request);
-  handlerReady.resolve(fetch);
-  return { fetch, runtime };
+  const handle = async (request: Request): Promise<Response> =>
+    withFallbackBody(await web.handler(request));
+  return { fetch: handle, runtime };
 };
 
-// Env is the same object for every invocation of an isolate. Layers hold only
-// bindings, never request-scoped I/O, so one runtime serves every invocation.
-const workers = new WeakMap<Env, Worker>();
+// One Worker per isolate. `withSentry` hands each invocation a new proxy over
+// the same bindings, so the first env is kept rather than keyed by identity.
+// Layers hold only bindings, never request-scoped I/O.
+let worker: Worker | undefined;
 
 export const getWorker = (env: Env): Worker => {
-  let worker = workers.get(env);
-  if (worker === undefined) {
-    worker = makeWorker(env);
-    workers.set(env, worker);
-  }
+  worker ??= makeWorker(env);
   return worker;
 };

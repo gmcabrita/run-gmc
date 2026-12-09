@@ -1,30 +1,21 @@
 import { Effect, Option, Schema } from "effect";
 import { RelayHttpClient } from "@platform/RelayHttpClient";
-import { decodeHtmlEntities, isValidRSSEntry, USERAGENT } from "@rss/common";
+import { decodeHtmlEntities, isValidRSSEntry, USERAGENT, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk, strictJson } from "@platform/http";
 
 const SITE_ORIGIN = "https://expresso.pt";
 const BASE_URL = `${SITE_ORIGIN}/media-comunicacao`;
 const API_URL =
   "https://expresso.pt/api/gs/expresso/v1/molecule/feed?categories=%2Fmedia-comunicacao&category=media-comunicacao&contentTypes=ARTICLE%2CSTREAM%2CNEWSLETTER%2CVIDEO&limit=20";
 
-class ExpressoMediaError extends Schema.TaggedError<
-  ExpressoMediaError,
-  { readonly brand: unique symbol }
->()("ExpressoMediaError", { message: Schema.String }) {}
-
-const ignoreInvalid = <S extends Schema.Top>(schema: S) =>
-  Schema.optional(Schema.NullOr(schema)).pipe(
-    Schema.catchDecoding(() => Effect.succeedSome(undefined)),
-  );
-
-const OptionalTextSchema = ignoreInvalid(Schema.String);
+const OptionalTextSchema = lenientOptional(Schema.String);
 const ExpressoPictureSchema = Schema.Struct({
   urlLandscape: OptionalTextSchema,
   urlOriginal: OptionalTextSchema,
   urlThumbnail: OptionalTextSchema,
 });
-const OptionalExpressoPictureSchema = ignoreInvalid(ExpressoPictureSchema);
+const OptionalExpressoPictureSchema = lenientOptional(ExpressoPictureSchema);
 const ExpressoContentSchema = Schema.Struct({
   code: OptionalTextSchema,
   headlineTitle: OptionalTextSchema,
@@ -147,12 +138,8 @@ export const get = Effect.gen(function* () {
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new ExpressoMediaError({
-      message: `Expresso media request failed: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `Expresso media request failed: ${response.status}`);
 
-  const payload = decodeExpressoApiPayload(yield* response.json);
+  const payload = decodeExpressoApiPayload(yield* strictJson(response));
   return parse(Option.getOrElse(payload, () => EMPTY_EXPRESSO_PAYLOAD));
 });

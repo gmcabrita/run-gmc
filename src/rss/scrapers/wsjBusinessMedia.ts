@@ -1,7 +1,8 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { HttpClient } from "effect/http";
 import { USERAGENT, decodeHtmlEntities, isValidRSSEntry } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
 
 const BASE_URL = "https://www.wsj.com/business/media";
 const FEED_URL = "https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness";
@@ -120,11 +121,6 @@ export function parse(xml: string): RSSData {
   };
 }
 
-export class WsjBusinessMediaError extends Schema.TaggedError<
-  WsjBusinessMediaError,
-  { readonly brand: unique symbol }
->()("WsjBusinessMediaError", { message: Schema.String }) {}
-
 export const get = Effect.gen(function* () {
   const response = yield* HttpClient.get(FEED_URL, {
     headers: {
@@ -133,11 +129,7 @@ export const get = Effect.gen(function* () {
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new WsjBusinessMediaError({
-      message: `WSJ Business RSS request failed: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `WSJ Business RSS request failed: ${response.status}`);
 
   return parse(yield* response.text);
 }).pipe(Effect.withSpan("wsjBusinessMedia.get"));

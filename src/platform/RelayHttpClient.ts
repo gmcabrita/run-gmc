@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Schedule } from "effect";
+import { Context, Duration, Effect, Layer, Random, Schedule } from "effect";
 import { Headers, HttpClient, HttpClientRequest, HttpMethod, UrlParams } from "effect/http";
 import type { HttpClientResponse } from "effect/http";
 import { WorkerEnv } from "./WorkerEnv";
@@ -27,7 +27,17 @@ const RELAY_FORWARDED_HEADERS = [
 const RETRYABLE_RELAY_STATUSES = new Set([502, 525]);
 const RELAY_RETRY_TIMES = 3;
 
-export const relayRetrySchedule = Schedule.exponential("250 millis").pipe(Schedule.jittered);
+const RELAY_RETRY_JITTER_MILLIS = 250;
+
+// 250 ms × 2^attempt plus up to 250 ms of random jitter, so concurrent
+// retries against the relay spread out.
+export const relayRetrySchedule = Schedule.exponential("250 millis").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.map(Random.nextIntBetween(0, RELAY_RETRY_JITTER_MILLIS, { halfOpen: true }), (jitter) =>
+      Duration.sum(duration, Duration.millis(jitter)),
+    ),
+  ),
+);
 
 const getTargetUrl = (request: HttpClientRequest.HttpClientRequest): string => {
   const query = UrlParams.toString(request.urlParams);

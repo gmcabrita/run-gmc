@@ -1,5 +1,5 @@
+import { textResponse } from "./responses";
 import { Effect, Layer, Redacted } from "effect";
-import { HttpServerResponse } from "effect/http";
 import { HttpApiMiddleware, HttpApiSecurity } from "effect/http-api";
 import { WorkerEnv } from "./WorkerEnv";
 
@@ -15,7 +15,7 @@ const timingSafeEqual = async (a: string, b: string): Promise<boolean> => {
 };
 
 // The WWW-Authenticate header makes browsers show their login prompt.
-const unauthorized = HttpServerResponse.text("Unauthorized", {
+const unauthorized = textResponse("Unauthorized", {
   headers: { "www-authenticate": 'Basic realm="Secure Area"' },
   status: 401,
 });

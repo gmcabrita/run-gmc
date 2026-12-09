@@ -1,7 +1,8 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { HttpClient } from "effect/http";
 import { USERAGENT, consume, decodeHtmlEntities, isValidRSSEntry } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk } from "@platform/http";
 
 const BASE_URL = "https://www.clubedacriatividade.pt/lista-de-noticias/";
 // The page sets `<base href>` to the site root, so card links resolve against it.
@@ -133,11 +134,6 @@ export async function parse(html: string): Promise<RSSData> {
   };
 }
 
-export class ClubeDaCriatividadeError extends Schema.TaggedError<
-  ClubeDaCriatividadeError,
-  { readonly brand: unique symbol }
->()("ClubeDaCriatividadeError", { message: Schema.String }) {}
-
 export const get = Effect.gen(function* () {
   const response = yield* HttpClient.get(BASE_URL, {
     headers: {
@@ -146,11 +142,7 @@ export const get = Effect.gen(function* () {
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new ClubeDaCriatividadeError({
-      message: `Clube da Criatividade request failed: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `Clube da Criatividade request failed: ${response.status}`);
 
   const html = yield* response.text;
   return yield* Effect.promise(() => parse(html));

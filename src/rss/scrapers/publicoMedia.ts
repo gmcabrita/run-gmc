@@ -1,7 +1,8 @@
 import { Effect, Option, Schema } from "effect";
 import { HttpClient } from "effect/http";
-import { USERAGENT, isValidRSSEntry } from "@rss/common";
+import { USERAGENT, isValidRSSEntry, lenientOptional } from "@rss/common";
 import type { RSSData, RSSEntry } from "@rss/types";
+import { ensureOk, strictJson } from "@platform/http";
 
 const SITE_ORIGIN = "https://www.publico.pt";
 const SECTION_PATH = "/media";
@@ -10,14 +11,9 @@ const API_URL = "https://www.publico.pt/api/list/media?page=1&size=20";
 
 // A missing or malformed optional field decodes to undefined instead of
 // rejecting the whole article.
-const optionalOrUndefined = <S extends Schema.Top>(schema: S) =>
-  Schema.optional(
-    Schema.NullishOr(schema).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined))),
-  );
-
-const OptionalTextSchema = optionalOrUndefined(Schema.String);
-const OptionalBooleanSchema = optionalOrUndefined(Schema.Boolean);
-const PublicoTagListSchema = optionalOrUndefined(Schema.Array(Schema.Unknown));
+const OptionalTextSchema = lenientOptional(Schema.String);
+const OptionalBooleanSchema = lenientOptional(Schema.Boolean);
+const PublicoTagListSchema = lenientOptional(Schema.Array(Schema.Unknown));
 const PublicoTagSchema = Schema.Struct({
   isPrincipal: OptionalBooleanSchema,
   nome: OptionalTextSchema,
@@ -253,11 +249,6 @@ export function parseApiResponse(payload: PublicoApiPayload): RSSData {
   return buildFeed(entries);
 }
 
-export class PublicoMediaError extends Schema.TaggedError<
-  PublicoMediaError,
-  { readonly brand: unique symbol }
->()("PublicoMediaError", { message: Schema.String }) {}
-
 export const get = Effect.gen(function* () {
   const response = yield* HttpClient.get(API_URL, {
     headers: {
@@ -266,12 +257,8 @@ export const get = Effect.gen(function* () {
     },
   });
 
-  if (response.status < 200 || response.status >= 300) {
-    return yield* new PublicoMediaError({
-      message: `Público media request failed: ${response.status}`,
-    });
-  }
+  yield* ensureOk(response, () => `Público media request failed: ${response.status}`);
 
-  const payload = decodeApiPayload(yield* response.json);
+  const payload = decodeApiPayload(yield* strictJson(response));
   return parseApiResponse(Option.getOrElse(payload, () => EMPTY_PUBLICO_PAYLOAD));
 }).pipe(Effect.withSpan("publicoMedia.get"));

@@ -1,4 +1,7 @@
 import { env } from "cloudflare:workers";
+import { assert, it as effectIt } from "@effect/vitest";
+import { Cause, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildBolEmail,
@@ -11,7 +14,7 @@ import {
   sendBolEventsForWatches,
 } from "./index";
 import { BOL_WATCHES } from "./watches";
-import { runTest } from "../testing";
+import { TestLayer, runTest } from "../testing";
 import html from "./__fixtures__/cinemasaojorge.html";
 
 const page = "https://cinemasaojorge.bol.pt/";
@@ -169,6 +172,42 @@ describe("bol page requests", () => {
       ],
     });
   });
+});
+
+describe("bol request timeout", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  effectIt.effect("fails a page whose body never finishes", () =>
+    Effect.gen(function* () {
+      const { promise: requested, resolve } = Promise.withResolvers<void>();
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        resolve();
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("<html>"));
+          },
+        });
+        return new Response(body);
+      });
+
+      const fiber = yield* sendBolEventsForWatches([{ keyword: "mono", page }]).pipe(
+        Effect.flip,
+        Effect.forkChild,
+      );
+      yield* Effect.promise(() => requested);
+      yield* TestClock.adjust("15 seconds");
+      const error = yield* Fiber.join(fiber);
+
+      assert.instanceOf(error, AggregateError);
+      assert.strictEqual(error.errors.length, 1);
+      const [failure] = error.errors;
+      assert.instanceOf(failure, Error);
+      assert.strictEqual(failure.message, `BOL watch "mono" on ${page} failed`);
+      assert.isTrue(Cause.isTimeoutError(failure.cause));
+    }).pipe(Effect.provide(TestLayer)),
+  );
 });
 
 describe("bol watches", () => {
