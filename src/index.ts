@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import type { ExecutionContext as HonoExecutionContext } from "hono";
-import { consoleLoggingIntegration, withMonitor, withSentry } from "@sentry/cloudflare";
+import {
+  consoleLoggingIntegration,
+  honoMiddleware,
+  withMonitor,
+  withSentry,
+} from "@sentry/cloudflare";
 import { privateBasicAuth } from "./privateBasicAuth";
 import { cors } from "hono/cors";
 import {
@@ -216,6 +221,9 @@ async function runRssHealthcheckAndReport(
 }
 
 const app = new Hono<{ Bindings: Env }>();
+// Names request spans after the matched route and reports errors thrown in routes.
+const sentryMiddleware = honoMiddleware(app);
+app.use(sentryMiddleware);
 addCoverflexEndpoints(app);
 addXEndpoints(app);
 addIcs2GcalEndpoint(app);
@@ -355,6 +363,7 @@ app.get("/", privateBasicAuth, async (ctx) => {
   return ctx.html(`<html>
     <body>
       ${app.routes
+        .filter((route) => route.handler !== sentryMiddleware)
         .map((route) => {
           return `<code>${route.method} <a href="${route.path}" target="_blank">${route.path}</a><br></code>`;
         })
