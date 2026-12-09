@@ -393,108 +393,18 @@ export default withSentry(
       switch (controller.cron) {
         case "* * * * *":
           await Promise.all([
-            withMonitor(
-              "rss.sendCinecartazEntriesByEmail",
-              async () => {
-                await sendCinecartazEntriesByEmail(env);
-              },
-              {
-                checkinMargin: 2,
-                schedule: {
-                  type: "crontab",
-                  value: "* * * * *",
-                },
-              },
-            ),
-            withMonitor(
-              "rss.sendCinemaxRtpPassatemposEntriesByEmail",
-              async () => {
-                await sendCinemaxRtpPassatemposEntriesByEmail(env);
-              },
-              {
-                checkinMargin: 2,
-                schedule: {
-                  type: "crontab",
-                  value: "* * * * *",
-                },
-              },
-            ),
-            withMonitor(
-              "nosCinemas.sendMovieSessionsByEmail",
-              async () => {
-                await sendNosCinemasSessionsByEmail(env);
-              },
-              {
-                checkinMargin: 2,
-                schedule: {
-                  type: "crontab",
-                  value: "* * * * *",
-                },
-              },
-            ),
-            withMonitor(
-              "bol.sendEventsByEmail",
-              async () => {
-                await sendBolEventsByEmail(env);
-              },
-              {
-                checkinMargin: 2,
-                schedule: {
-                  type: "crontab",
-                  value: "* * * * *",
-                },
-              },
-            ),
+            sendCinecartazEntriesByEmail(env),
+            sendCinemaxRtpPassatemposEntriesByEmail(env),
+            sendNosCinemasSessionsByEmail(env),
+            sendBolEventsByEmail(env),
           ]);
           break;
         case "*/5 * * * *": {
           // Wait for every check so one failure does not cut off the others.
           const results = await Promise.allSettled([
-            withMonitor(
-              "cinecartaz.sendPassatempoQuestionsByEmail",
-              async () => {
-                await sendCinecartazQuestionsByEmail(env);
-              },
-              {
-                checkinMargin: 2,
-                schedule: {
-                  type: "crontab",
-                  value: "*/5 * * * *",
-                },
-              },
-            ),
-            // One monitor per store so a failure on one URL does not hide the other.
-            ...BRILLIANT_MADE_STORES.map((store) =>
-              withMonitor(
-                `brilliantMade.${store.name}`,
-                async () => {
-                  await checkBrilliantMadeStore(env, store);
-                },
-                {
-                  checkinMargin: 2,
-                  schedule: {
-                    type: "crontab",
-                    value: "*/5 * * * *",
-                  },
-                },
-              ),
-            ),
-            // One monitor per beta so a failure on one link does not hide the others.
-            ...TESTFLIGHT_BETA_IDS.map((id) =>
-              withMonitor(
-                `testflight.${id}`,
-                async () => {
-                  await checkTestflightBeta(env, id);
-                },
-                {
-                  checkinMargin: 2,
-                  schedule: {
-                    type: "crontab",
-                    value: "*/5 * * * *",
-                  },
-                },
-              ),
-            ),
+            sendCinecartazQuestionsByEmail(env),
+            ...BRILLIANT_MADE_STORES.map((store) => checkBrilliantMadeStore(env, store)),
+            ...TESTFLIGHT_BETA_IDS.map((id) => checkTestflightBeta(env, id)),
           ]);
           const errors = results.flatMap((result) =>
             result.status === "rejected" ? [result.reason as unknown] : [],
@@ -505,53 +415,13 @@ export default withSentry(
           break;
         }
         case "*/15 * * * *":
-          await withMonitor(
-            "coverflex.sendAppleCatalogueByEmail",
-            async () => {
-              await sendAppleCatalogueByEmail(env);
-            },
-            {
-              checkinMargin: 2,
-              // Coverflex sometimes hangs for ~50s and returns HTTP 520.
-              // Open an issue only after two failed runs in a row.
-              failureIssueThreshold: 2,
-              schedule: {
-                type: "crontab",
-                value: "*/15 * * * *",
-              },
-            },
-          );
+          await sendAppleCatalogueByEmail(env);
           break;
         case "0 1 * * *":
-          await withMonitor(
-            "rss.cacheAgendaLx",
-            async () => {
-              await cacheAgendaLx(env);
-            },
-            {
-              checkinMargin: 10,
-              schedule: {
-                type: "crontab",
-                value: "0 1 * * *",
-              },
-            },
-          );
+          await cacheAgendaLx(env);
           break;
         case "*/30 * * * *":
-          await withMonitor(
-            "x.blocklist",
-            async () => {
-              console.log("x.blocklist", await runXBlocklist(env, X_BLOCKLIST_SOURCES));
-            },
-            {
-              checkinMargin: 10,
-              maxRuntime: 15,
-              schedule: {
-                type: "crontab",
-                value: "*/30 * * * *",
-              },
-            },
-          );
+          console.log("x.blocklist", await runXBlocklist(env, X_BLOCKLIST_SOURCES));
           break;
         case "0 12 * * *":
           await withMonitor(
@@ -569,19 +439,7 @@ export default withSentry(
           );
           break;
         case "0 5 * * *":
-          await withMonitor(
-            "coverflex.sendNewDiscountsByEmail",
-            async () => {
-              await sendNewCoverflexDiscountsByEmail(env);
-            },
-            {
-              checkinMargin: 10,
-              schedule: {
-                type: "crontab",
-                value: "0 5 * * *",
-              },
-            },
-          );
+          await sendNewCoverflexDiscountsByEmail(env);
           break;
       }
     },
