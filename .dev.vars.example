@@ -32,5 +32,5 @@ SENTRY_DSN=
 HTTP_RELAY_URL=https://relay.example.com
 HTTP_RELAY_TOKEN=auth-token
 
-# Healthcheck failure notifications (https://hark.fyi)
-HEALTHCHECK_HARK_WEBHOOK_URL=https://hark.fyi/hooks/whk_...
+# Healthcheck failure notifications (https://sidetone.page)
+HEALTHCHECK_SIDETONE_WEBHOOK_URL=https://sidetone.page/hooks/whk_...

@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import {
-  getHarkHealthcheckFailurePayloads,
+  getSidetoneHealthcheckFailurePayloads,
   getHttpRelayHealthcheckUrl,
   getRssHealthcheckFailureReason,
   getRssHealthcheckPaths,
@@ -174,10 +174,10 @@ describe("getRssHealthcheckFailureReason", () => {
   });
 });
 
-describe("getHarkHealthcheckFailurePayloads", () => {
+describe("getSidetoneHealthcheckFailurePayloads", () => {
   it("returns one notification per failure that opens the failing url", () => {
     expect(
-      getHarkHealthcheckFailurePayloads({
+      getSidetoneHealthcheckFailurePayloads({
         failures: [
           { statusCode: 500, url: "https://run.gmcabrita.com/rss.informacaoLisboa" },
           { statusCode: 502, url: "https://run.gmcabrita.com/rss.reutersMediaTelecom" },
@@ -202,7 +202,7 @@ describe("getHarkHealthcheckFailurePayloads", () => {
 
   it("returns no notifications when every check passed", () => {
     expect(
-      getHarkHealthcheckFailurePayloads({ failures: [], summary: { failed: 0, passed: 3 } }),
+      getSidetoneHealthcheckFailurePayloads({ failures: [], summary: { failed: 0, passed: 3 } }),
     ).toEqual([]);
   });
 });

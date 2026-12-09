@@ -41,14 +41,14 @@ export interface RssHealthcheckResponse {
   };
 }
 
-export interface HarkNotificationPayload {
+export interface SidetoneNotificationPayload {
   body: string;
   project: string;
   title: string;
   url?: string;
 }
 
-const harkProject = "run-gmc";
+const sidetoneProject = "run-gmc";
 
 export function getRssHealthcheckFailureReason(
   response: RssHealthcheckResponse,
@@ -56,21 +56,21 @@ export function getRssHealthcheckFailureReason(
   return response.failures.length === 0 ? undefined : JSON.stringify(response.failures);
 }
 
-export function getHarkHealthcheckFailurePayloads(
+export function getSidetoneHealthcheckFailurePayloads(
   response: RssHealthcheckResponse,
-): Array<HarkNotificationPayload> {
+): Array<SidetoneNotificationPayload> {
   return response.failures.map((failure) => ({
     body: `${failure.statusCode} ${getUrlPathname(failure.url)}`,
-    project: harkProject,
+    project: sidetoneProject,
     title: "run.gmc healthcheck failed",
     url: failure.url,
   }));
 }
 
-export function getHarkHealthcheckErrorPayload(reason: string): HarkNotificationPayload {
+export function getSidetoneHealthcheckErrorPayload(reason: string): SidetoneNotificationPayload {
   return {
     body: reason,
-    project: harkProject,
+    project: sidetoneProject,
     title: "run.gmc healthcheck failed",
   };
 }

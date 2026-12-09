@@ -24,7 +24,7 @@ export default defineConfig({
         },
       }),
       ENVIRONMENT: bindings.text("production"),
-      HEALTHCHECK_HARK_WEBHOOK_URL: bindings.secret(),
+      HEALTHCHECK_SIDETONE_WEBHOOK_URL: bindings.secret(),
       HTTP_RELAY_TOKEN: bindings.secret(),
       HTTP_RELAY_URL: bindings.secret(),
       // Values of each account's `letterboxd.user` session cookie.
