@@ -38,7 +38,8 @@ function getMiniflareOptions() {
   return {
     bindings,
     compatibilityDate,
-    compatibilityFlags,
+    // Vitest 5 imports node:inspector, which workerd gates behind this flag.
+    compatibilityFlags: [...compatibilityFlags, "enable_nodejs_inspector_module"],
     email: { send_email: sendEmail },
     kvNamespaces,
     versionMetadata,
