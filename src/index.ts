@@ -3,10 +3,12 @@ import type { ExecutionContext as HonoExecutionContext } from "hono";
 import {
   consoleLoggingIntegration,
   honoMiddleware,
+  linkedErrorsIntegration,
   withMonitor,
   withSentry,
 } from "@sentry/cloudflare";
 import { privateBasicAuth } from "./privateBasicAuth";
+import { runCronJobs } from "./cronJobs";
 import { cors } from "hono/cors";
 import {
   addCoverflexEndpoints,
@@ -379,7 +381,11 @@ export default withSentry(
     return {
       dsn: env.SENTRY_DSN,
       enabled: env.ENVIRONMENT === "production",
-      integrations: [consoleLoggingIntegration({ levels: ["log", "warn", "error"] })],
+      integrations: [
+        consoleLoggingIntegration({ levels: ["log", "warn", "error"] }),
+        // Cron jobs nest AggregateErrors; the default limit of 5 truncates later failures.
+        linkedErrorsIntegration({ limit: 20 }),
+      ],
       release: versionId,
       tracesSampleRate: 1,
     };
@@ -392,28 +398,28 @@ export default withSentry(
     async scheduled(controller, env, ctx) {
       switch (controller.cron) {
         case "* * * * *":
-          await Promise.all([
-            sendCinecartazEntriesByEmail(env),
-            sendCinemaxRtpPassatemposEntriesByEmail(env),
-            sendNosCinemasSessionsByEmail(env),
-            sendBolEventsByEmail(env),
-          ]);
+          await runCronJobs({
+            "bol.sendEventsByEmail": sendBolEventsByEmail(env),
+            "nosCinemas.sendMovieSessionsByEmail": sendNosCinemasSessionsByEmail(env),
+            "rss.sendCinecartazEntriesByEmail": sendCinecartazEntriesByEmail(env),
+            "rss.sendCinemaxRtpPassatemposEntriesByEmail":
+              sendCinemaxRtpPassatemposEntriesByEmail(env),
+          });
           break;
-        case "*/5 * * * *": {
-          // Wait for every check so one failure does not cut off the others.
-          const results = await Promise.allSettled([
-            sendCinecartazQuestionsByEmail(env),
-            ...BRILLIANT_MADE_STORES.map((store) => checkBrilliantMadeStore(env, store)),
-            ...TESTFLIGHT_BETA_IDS.map((id) => checkTestflightBeta(env, id)),
-          ]);
-          const errors = results.flatMap((result) =>
-            result.status === "rejected" ? [result.reason as unknown] : [],
-          );
-          if (errors.length > 0) {
-            throw new AggregateError(errors, "Some */5 cron checks failed");
-          }
+        case "*/5 * * * *":
+          await runCronJobs({
+            "cinecartaz.sendPassatempoQuestionsByEmail": sendCinecartazQuestionsByEmail(env),
+            ...Object.fromEntries(
+              BRILLIANT_MADE_STORES.map((store) => [
+                `brilliantMade.${store.name}`,
+                checkBrilliantMadeStore(env, store),
+              ]),
+            ),
+            ...Object.fromEntries(
+              TESTFLIGHT_BETA_IDS.map((id) => [`testflight.${id}`, checkTestflightBeta(env, id)]),
+            ),
+          });
           break;
-        }
         case "*/15 * * * *":
           await sendAppleCatalogueByEmail(env);
           break;

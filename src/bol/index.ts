@@ -213,7 +213,7 @@ async function notifyBolWatch(
 }
 
 // Every watch runs even when an earlier one fails. Failures are rethrown
-// together at the end so the Sentry cron monitor still records the run as failed.
+// together at the end so the run fails and Sentry reports every failure.
 export async function sendBolEventsByEmail(
   env: Env,
   watches: ReadonlyArray<BolWatch> = BOL_WATCHES,

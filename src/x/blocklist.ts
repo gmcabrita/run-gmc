@@ -345,8 +345,8 @@ async function runXBlocklistForAccount(
 }
 
 // A failure in one source, account, or target does not stop the others. All
-// failures are thrown together at the end so the Sentry cron monitor marks the
-// run as failed.
+// failures are thrown together at the end so the run fails and Sentry reports
+// every failure.
 export async function runXBlocklist(
   env: Env,
   sources: ReadonlyArray<BlocklistSource>,
