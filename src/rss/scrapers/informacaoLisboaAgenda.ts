@@ -8,7 +8,7 @@ const BASE_URL = "https://informacao.lisboa.pt";
 const API_URL =
   "https://informacao.lisboa.pt/agenda?extensao=sfeventmgt&ambito=filter_sem_paginacao&pid=25&lang=0&cat_pai=19&offset=0";
 
-const DateValueSchema = Schema.Struct({ date: Schema.String });
+const DateValueSchema = Schema.Struct({ date: Schema.String, timezone: Schema.String });
 const InformacaoLisboaAgendaPayloadSchema = Schema.Array(
   Schema.Struct({
     categories: Schema.Array(Schema.Struct({ title: Schema.String })),
@@ -22,6 +22,15 @@ const InformacaoLisboaAgendaPayloadSchema = Schema.Array(
 
 type InformacaoLisboaAgendaPayload = typeof InformacaoLisboaAgendaPayloadSchema.Type;
 
+// The API serializes PHP DateTime values: a local wall time plus its zone.
+// Top-level events use numeric offsets ("+00:00" in winter, "+01:00" in
+// summer). Named zones such as "Europe/Lisbon" only appear in nested items
+// this scraper ignores, so they are read as UTC.
+function parseEventDate({ date, timezone }: typeof DateValueSchema.Type): Date {
+  const offset = /^[+-]\d{2}:\d{2}$/.test(timezone) ? timezone : "Z";
+  return new Date(`${date.replace(" ", "T").slice(0, 23)}${offset}`);
+}
+
 export function parse(json: InformacaoLisboaAgendaPayload, now: Date = new Date()): RSSData {
   const entries: Array<RSSEntry> = json
     .map((item) => {
@@ -29,7 +38,7 @@ export function parse(json: InformacaoLisboaAgendaPayload, now: Date = new Date(
       const text = `<strong>Categorias:</strong> ${item.categories.map((c) => c.title).join(", ")}<br>${item.title}<br>De ${item.startdate?.date} a ${item.enddate?.date}`;
 
       return {
-        datetime: new Date(item.startdate?.date ?? now),
+        datetime: item.startdate ? parseEventDate(item.startdate) : now,
         id: String(item.uid),
         link,
         text,

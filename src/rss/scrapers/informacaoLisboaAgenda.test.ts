@@ -19,6 +19,7 @@ describe("informacaoLisboaAgenda parser", () => {
       text: "<strong>Categorias:</strong> Feiras e Mercados<br>Feira da Ladra<br>De 2024-02-09 09:00:00.000000 a 2029-11-30 18:00:00.000000",
       title: "Feira da Ladra",
     });
+    expect(result.entries[1]?.datetime).toEqual(new Date("2024-10-25T14:41:00Z"));
     expect(result.entries[2]).toEqual({
       datetime: new Date("2024-11-02T07:20:00Z"),
       id: "1716",

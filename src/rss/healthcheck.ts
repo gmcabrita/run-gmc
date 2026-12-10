@@ -50,12 +50,6 @@ export interface SidetoneNotificationPayload {
 
 const sidetoneProject = "run-gmc";
 
-export function getRssHealthcheckFailureReason(
-  response: RssHealthcheckResponse,
-): string | undefined {
-  return response.failures.length === 0 ? undefined : JSON.stringify(response.failures);
-}
-
 export function getSidetoneHealthcheckFailurePayloads(
   response: RssHealthcheckResponse,
 ): Array<SidetoneNotificationPayload> {

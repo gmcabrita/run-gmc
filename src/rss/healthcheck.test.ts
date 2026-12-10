@@ -2,7 +2,6 @@ import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   getSidetoneHealthcheckFailurePayloads,
-  getRssHealthcheckFailureReason,
   getRssHealthcheckPaths,
   runRssHealthcheck,
 } from "./healthcheck";
@@ -102,17 +101,6 @@ describe("runRssHealthcheck", () => {
         passed: 2,
       },
     });
-  });
-});
-
-describe("getRssHealthcheckFailureReason", () => {
-  it("returns undefined when healthcheck passed", () => {
-    expect(
-      getRssHealthcheckFailureReason({
-        failures: [],
-        summary: { failed: 0, passed: 1 },
-      }),
-    ).toBeUndefined();
   });
 });
 
