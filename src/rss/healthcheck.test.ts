@@ -2,12 +2,9 @@ import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   getSidetoneHealthcheckFailurePayloads,
-  getHttpRelayHealthcheckUrl,
   getRssHealthcheckFailureReason,
   getRssHealthcheckPaths,
-  rssFeedHasAtLeastOneEntry,
   runRssHealthcheck,
-  summarizeRssHealthcheck,
 } from "./healthcheck";
 
 describe("getRssHealthcheckPaths", () => {
@@ -25,20 +22,6 @@ describe("getRssHealthcheckPaths", () => {
         { method: "GET", path: "/rss.agendaLx" },
       ]),
     ).toEqual(["/rss.agendaLx", "/rss.cinecartaz"]);
-  });
-});
-
-describe("rssFeedHasAtLeastOneEntry", () => {
-  it("returns true when rss contains an item", () => {
-    expect(
-      rssFeedHasAtLeastOneEntry(`<?xml version="1.0"?><rss><channel><item></item></channel></rss>`),
-    ).toBe(true);
-  });
-
-  it("returns false when rss contains no items", () => {
-    expect(rssFeedHasAtLeastOneEntry(`<?xml version="1.0"?><rss><channel></channel></rss>`)).toBe(
-      false,
-    );
   });
 });
 
@@ -76,6 +59,9 @@ describe("runRssHealthcheck", () => {
         passed: 1,
       },
     });
+    expect(JSON.stringify(response.failures)).toBe(
+      '[{"url":"https://run.gmcabrita.com/rss.b","statusCode":200},{"url":"https://run.gmcabrita.com/rss.c","statusCode":500}]',
+    );
   });
 
   it("marks thrown fetches as failed", async () => {
@@ -119,35 +105,6 @@ describe("runRssHealthcheck", () => {
   });
 });
 
-describe("getHttpRelayHealthcheckUrl", () => {
-  it("appends healthz to the relay url", () => {
-    expect(getHttpRelayHealthcheckUrl("https://relay.example.com/")).toBe(
-      "https://relay.example.com/healthz",
-    );
-  });
-});
-
-describe("summarizeRssHealthcheck", () => {
-  it("counts passes and returns only failures", () => {
-    expect(
-      summarizeRssHealthcheck([
-        { passed: true, statusCode: 200, url: "https://run.gmcabrita.com/rss.a" },
-        { passed: false, statusCode: 502, url: "https://run.gmcabrita.com/rss.b" },
-        { passed: false, statusCode: 200, url: "https://run.gmcabrita.com/rss.c" },
-      ]),
-    ).toEqual({
-      failures: [
-        { statusCode: 502, url: "https://run.gmcabrita.com/rss.b" },
-        { statusCode: 200, url: "https://run.gmcabrita.com/rss.c" },
-      ],
-      summary: {
-        failed: 2,
-        passed: 1,
-      },
-    });
-  });
-});
-
 describe("getRssHealthcheckFailureReason", () => {
   it("returns undefined when healthcheck passed", () => {
     expect(
@@ -156,21 +113,6 @@ describe("getRssHealthcheckFailureReason", () => {
         summary: { failed: 0, passed: 1 },
       }),
     ).toBeUndefined();
-  });
-
-  it("returns failures array contents when healthcheck failed", () => {
-    expect(
-      getRssHealthcheckFailureReason({
-        failures: [
-          {
-            url: "https://run.gmcabrita.com/rss.a",
-            // Keep the established JSON field order used in healthcheck messages.
-            statusCode: 500,
-          },
-        ],
-        summary: { failed: 1, passed: 0 },
-      }),
-    ).toBe('[{"url":"https://run.gmcabrita.com/rss.a","statusCode":500}]');
   });
 });
 

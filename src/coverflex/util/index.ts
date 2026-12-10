@@ -15,7 +15,7 @@ export class CoverflexError extends Schema.TaggedError<
 >()("CoverflexError", { message: Schema.String }) {}
 
 // Maps the renew response to the login token shape that callers store.
-export function toCoverflexAuthResponse({ data }: CoverflexRenewResponse): CoverflexAuthResponse {
+function toCoverflexAuthResponse({ data }: CoverflexRenewResponse): CoverflexAuthResponse {
   return { refresh_token: data.refresh_token, token: data.access_token };
 }
 

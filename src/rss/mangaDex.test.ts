@@ -41,6 +41,37 @@ describe("buildMangaDexFeedUrl", () => {
 });
 
 describe("parseMangaDexFeed", () => {
+  it("parses MangaDex chapters with scanlation group and volume details", () => {
+    expect(parseMangaDexFeed(json, config)).toEqual({
+      description: "Berserk chapter releases from MangaDex",
+      entries: [
+        {
+          datetime: new Date("2026-07-09T22:35:41+00:00"),
+          id: "a8a25d77-245f-4b35-9a24-b831e27e090e",
+          link: "https://mangadex.org/chapter/a8a25d77-245f-4b35-9a24-b831e27e090e",
+          text: "<strong>Scanlation group:</strong> Evil Genius<br><strong>Chapter:</strong> 386<br>Can You Catch Hold of a Migrating Bird in the Clouds?",
+          title:
+            "Berserk — Chapter 386: Can You Catch Hold of a Migrating Bird in the Clouds? — Evil Genius",
+        },
+        {
+          datetime: new Date("2025-06-29T11:22:07+00:00"),
+          id: "81141fcf-a0bc-49a5-9512-090390e4a331",
+          link: "https://mangadex.org/chapter/81141fcf-a0bc-49a5-9512-090390e4a331",
+          text: "<strong>Scanlation group:</strong> Evil Genius<br><strong>Volume:</strong> 43<br><strong>Chapter:</strong> 382<br>Tomb",
+          title: "Berserk — Chapter 382: Tomb — Evil Genius",
+        },
+      ],
+      id: "https://mangadex.org/title/801513ba-a712-498c-8f57-cae55b38cc92/berserk",
+      language: "en",
+      link: "https://mangadex.org/title/801513ba-a712-498c-8f57-cae55b38cc92/berserk",
+      title: "Berserk chapters",
+    });
+  });
+
+  it("returns no entries for an invalid response", () => {
+    expect(parseMangaDexFeed({ data: "invalid" }, config).entries).toEqual([]);
+  });
+
   it("applies reusable manga metadata", () => {
     const result = parseMangaDexFeed(json, {
       ...config,
@@ -102,7 +133,9 @@ describe("getMangaDexFeed", () => {
     const result = await runTest(getMangaDexFeed(config), relayLayer);
 
     const request = new Request(...(fetchSpy.mock.calls[0] ?? [""]));
-    expect(request.url).toBe(`https://relay.example.com/fetch/${buildMangaDexFeedUrl(config)}`);
+    expect(request.url).toBe(
+      "https://relay.example.com/fetch/https://api.mangadex.org/manga/801513ba-a712-498c-8f57-cae55b38cc92/feed?translatedLanguage%5B%5D=en&excludedGroups%5B%5D=48d8a115-31b6-462f-a0db-04cc09846453&limit=10&includes%5B%5D=scanlation_group&includes%5B%5D=manga&order%5Bvolume%5D=desc&order%5Bchapter%5D=desc&offset=0&contentRating%5B%5D=safe&contentRating%5B%5D=suggestive&contentRating%5B%5D=erotica&contentRating%5B%5D=pornographic&includeUnavailable=0",
+    );
     expect(request.headers.get("x-relay-client")).toBe("plain");
     expect(request.headers.get("accept-language")).toBe("en");
     expect(result.entries).toHaveLength(2);

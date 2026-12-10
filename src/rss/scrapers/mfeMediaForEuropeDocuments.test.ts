@@ -3,7 +3,7 @@ import { parse } from "./mfeMediaForEuropeDocuments";
 import html from "./__fixtures__/mfe-media-for-europe-documents.html";
 
 describe("mfeMediaForEuropeDocuments scraper", () => {
-  it("parses document cards from the first page", async () => {
+  it("parses relative pdf links and datetimes", async () => {
     const result = await parse(html);
 
     expect(result.id).toBe("https://www.mfemediaforeurope.com/view/document_search/en?pageIndex=1");
@@ -14,10 +14,6 @@ describe("mfeMediaForEuropeDocuments scraper", () => {
     expect(result.description).toBe("Latest documents published by MFE-MEDIAFOREUROPE.");
     expect(result.language).toBe("en");
     expect(result.entries).toHaveLength(3);
-  });
-
-  it("parses relative pdf links and datetimes", async () => {
-    const result = await parse(html);
 
     const firstEntry = result.entries[0];
     expect(firstEntry.id).toBe(
@@ -28,12 +24,7 @@ describe("mfeMediaForEuropeDocuments scraper", () => {
     );
     expect(firstEntry.title).toBe("SUBSCRIPTION BY MFE OF A 32.9% STAKE IN IMPRESA");
     expect(firstEntry.text).toBe("SUBSCRIPTION BY MFE OF A 32.9% STAKE IN IMPRESA");
-    expect(firstEntry.datetime).toBeInstanceOf(Date);
-    expect(firstEntry.datetime?.getFullYear()).toBe(2026);
-    expect(firstEntry.datetime?.getMonth()).toBe(2);
-    expect(firstEntry.datetime?.getDate()).toBe(10);
-    expect(firstEntry.datetime?.getHours()).toBe(18);
-    expect(firstEntry.datetime?.getMinutes()).toBe(43);
+    expect(firstEntry.datetime).toEqual(new Date("2026-03-10T18:43:00"));
   });
 
   it("ignores cards without a downloadable document", async () => {

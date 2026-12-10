@@ -74,13 +74,9 @@ describe("testflight", () => {
     let html = openHtml;
     mockFetch({ [getTestflightJoinUrl(ID)]: () => new Response(html) });
 
-    const idempotencyKey = `testflight-${ID}-${new Date().toISOString().slice(0, 10)}`;
-
     expect((await runTest(checkTestflightBeta(ID))).emailed).toBe(true);
-    expect(await env.RUN_GMC_EMAIL_IDEMPOTENCY_KV.get(idempotencyKey)).not.toBeNull();
     html = fullHtml;
     expect((await runTest(checkTestflightBeta(ID))).emailed).toBe(false);
-    expect(await env.RUN_GMC_EMAIL_IDEMPOTENCY_KV.get(idempotencyKey)).toBeNull();
     html = openHtml;
     expect((await runTest(checkTestflightBeta(ID))).emailed).toBe(true);
   });

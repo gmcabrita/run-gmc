@@ -3,7 +3,6 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runTest } from "../testing";
 import {
-  buildModerationRequestBody,
   getBlocklistCacheTtlSeconds,
   getErrorMessages,
   parseBlocklistLimit,
@@ -91,13 +90,6 @@ describe("x blocklist selection", () => {
     expect(getBlocklistCacheTtlSeconds(() => 0)).toBe(7 * DAY_SECONDS);
     expect(getBlocklistCacheTtlSeconds(() => 1 - Number.EPSILON)).toBe(21 * DAY_SECONDS);
   });
-
-  it("sends screen_name or user_id", () => {
-    expect(buildModerationRequestBody(screenName("a")).toString()).toBe("screen_name=a");
-    expect(buildModerationRequestBody({ kind: "userId", userId: "1" }).toString()).toBe(
-      "user_id=1",
-    );
-  });
 });
 
 describe("runXBlocklist", () => {
@@ -110,11 +102,11 @@ describe("runXBlocklist", () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response("{}", { status: 200 }));
-    const sources = [staticSource([screenName("a"), screenName("b")])];
+    const sources = [staticSource([screenName("a"), { kind: "userId", userId: "1" }])];
 
     const first = await runTest(runXBlocklist(sources, [account], { delayMs: 0 }));
     expect(first).toEqual({
-      accounts: { test: { deferred: 0, done: ["screenName:a", "screenName:b"], notFound: [] } },
+      accounts: { test: { deferred: 0, done: ["screenName:a", "userId:1"], notFound: [] } },
       invalid: [],
     });
     expect(fetchSpy.mock.calls.map(([url]) => new Request(url).url)).toEqual([
@@ -123,10 +115,13 @@ describe("runXBlocklist", () => {
       "https://x.com/i/api/1.1/mutes/users/create.json",
       "https://x.com/i/api/1.1/blocks/create.json",
     ]);
-    const init = fetchSpy.mock.calls[0][1];
-    expect(await new Response(init?.body).text()).toBe("screen_name=a");
-    expect(init?.headers).toMatchObject({
+    const bodies = await Promise.all(
+      fetchSpy.mock.calls.map(([, init]) => new Response(init?.body).text()),
+    );
+    expect(bodies).toEqual(["screen_name=a", "screen_name=a", "user_id=1", "user_id=1"]);
+    expect(fetchSpy.mock.calls[0][1]?.headers).toMatchObject({
       "content-type": "application/x-www-form-urlencoded",
+      "user-agent": expect.stringContaining("Mozilla/5.0"),
       "x-csrf-token": "csrf",
     });
 
@@ -166,17 +161,6 @@ describe("runXBlocklist", () => {
     ).rejects.toThrow("1 X blocklist error(s)");
   });
 
-  it("sends a browser user agent", async () => {
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async () => new Response("{}"));
-
-    await runTest(runXBlocklist([staticSource([screenName("a")])], [account], { delayMs: 0 }));
-    expect(fetchSpy.mock.calls[0][1]?.headers).toMatchObject({
-      "user-agent": expect.stringContaining("Mozilla/5.0"),
-    });
-  });
-
   it("stops after a 429 and reports the error", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
@@ -195,7 +179,9 @@ describe("runXBlocklist", () => {
   });
 
   it("continues with other sources when one source fails", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("{}"));
     const failing: BlocklistSource = {
       fetchTargets: Effect.fail(new XBlocklistError({ message: "down" })),
       name: "failing",
@@ -204,7 +190,13 @@ describe("runXBlocklist", () => {
     await expect(
       runTest(runXBlocklist([failing, staticSource([screenName("a")])], [account], { delayMs: 0 })),
     ).rejects.toThrow("1 X blocklist error(s)");
-    const { keys } = await env.RUN_GMC_X_CACHE_KV.list({ prefix: "x.blocklist:" });
-    expect(keys.map(({ name }) => name)).toEqual(["x.blocklist:test:screenName:a"]);
+    expect(fetchSpy.mock.calls.map(([url]) => new Request(url).url)).toEqual([
+      "https://x.com/i/api/1.1/mutes/users/create.json",
+      "https://x.com/i/api/1.1/blocks/create.json",
+    ]);
+    const bodies = await Promise.all(
+      fetchSpy.mock.calls.map(([, init]) => new Response(init?.body).text()),
+    );
+    expect(bodies).toEqual(["screen_name=a", "screen_name=a"]);
   });
 });

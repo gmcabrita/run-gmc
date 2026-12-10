@@ -98,7 +98,7 @@ export function getRssHealthcheckPaths(routes: ReadonlyArray<RouteLike>): Array<
   return [...paths].sort((a, b) => (a < b ? -1 : 1));
 }
 
-export function rssFeedHasAtLeastOneEntry(body: string): boolean {
+function rssFeedHasAtLeastOneEntry(body: string): boolean {
   return /<item(?:\s|>)/.test(body);
 }
 
@@ -132,7 +132,7 @@ export const runRssHealthcheck = <R>(
   ).pipe(Effect.map(summarizeRssHealthcheck));
 };
 
-export function summarizeRssHealthcheck(
+function summarizeRssHealthcheck(
   results: ReadonlyArray<RssHealthcheckResult>,
 ): RssHealthcheckResponse {
   const failures = results

@@ -129,16 +129,6 @@ describe("jnMedia scraper", () => {
             article("viewed-media"),
           ],
         },
-        { Articles: [article("one"), article("two")], CurrentPage: 1 },
-      ]),
-    );
-
-    expect(entries.map((entry) => entry.title)).toEqual(["Title one", "Title two"]);
-  });
-
-  it("keeps the date, image and summary of renamed-list articles", () => {
-    const entries = parsePage(
-      createPageHtml([
         {
           Articles: [
             article("one", {
@@ -148,21 +138,22 @@ describe("jnMedia scraper", () => {
                 { MediaType: "image", Url: "https://staticx.noticiasilimitadas.pt/jn/one.webp" },
               ],
             }),
+            article("two"),
           ],
+          CurrentPage: 1,
         },
       ]),
     );
 
-    expect(entries).toEqual([
-      {
-        datetime: new Date("2026-10-17T08:15:00Z"),
-        id: "https://www.jn.pt/media/artigo/one/1",
-        imageURL: "https://staticx.noticiasilimitadas.pt/jn/one.webp",
-        link: "https://www.jn.pt/media/artigo/one/1",
-        text: "Resumo",
-        title: "Title one",
-      },
-    ]);
+    expect(entries.map((entry) => entry.title)).toEqual(["Title one", "Title two"]);
+    expect(entries[0]).toEqual({
+      datetime: new Date("2026-10-17T08:15:00Z"),
+      id: "https://www.jn.pt/media/artigo/one/1",
+      imageURL: "https://staticx.noticiasilimitadas.pt/jn/one.webp",
+      link: "https://www.jn.pt/media/artigo/one/1",
+      text: "Resumo",
+      title: "Title one",
+    });
   });
 
   it("fails when the page has no article list", () => {

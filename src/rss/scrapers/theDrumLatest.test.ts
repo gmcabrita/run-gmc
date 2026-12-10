@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { runTest } from "../../testing";
-import { TheDrumLatestError, get, parse, parseReleaseDate } from "./theDrumLatest";
+import { TheDrumLatestError, get, parse } from "./theDrumLatest";
 import html from "./__fixtures__/the-drum-latest.html";
 
 function createResponse() {
@@ -11,7 +11,7 @@ function createResponse() {
 }
 
 describe("theDrumLatest scraper", () => {
-  it("parses latest article cards", async () => {
+  it("extracts title, link, image and parsed dates", async () => {
     const now = new Date("2026-03-11T12:00:00Z");
     const result = await parse(html, now);
 
@@ -23,12 +23,6 @@ describe("theDrumLatest scraper", () => {
     );
     expect(result.language).toBe("en");
     expect(result.entries).toHaveLength(3);
-  });
-
-  it("extracts title, link, image and parsed dates", async () => {
-    const now = new Date("2026-03-11T12:00:00Z");
-    const result = await parse(html, now);
-
     expect(result.entries[0]).toEqual({
       datetime: undefined,
       id: "https://www.thedrum.com/news/story-one",
@@ -44,13 +38,27 @@ describe("theDrumLatest scraper", () => {
     expect(result.entries[2]?.imageURL).toBeUndefined();
   });
 
-  it("parses release labels", () => {
-    const now = new Date("2026-03-11T12:00:00Z");
+  it("leaves the date empty for unrecognized release labels", async () => {
+    const result = await parse(
+      `<section class="hub__articles--latest">
+        <div class="hub__articles-data">
+          <p class="hub-article__info-time--release">sometime later</p>
+          <a href="/news/story" class="hub-article__info-title">Story</a>
+        </div>
+      </section>`,
+      new Date("2026-03-11T12:00:00Z"),
+    );
 
-    expect(parseReleaseDate("New", now)).toBeUndefined();
-    expect(parseReleaseDate("2 days ago", now)).toEqual(new Date("2026-03-09T12:00:00Z"));
-    expect(parseReleaseDate("05 Mar 2026", now)).toEqual(new Date("2026-03-05T00:00:00.000Z"));
-    expect(parseReleaseDate("sometime later", now)).toBeUndefined();
+    expect(result.entries).toEqual([
+      {
+        datetime: undefined,
+        id: "https://www.thedrum.com/news/story",
+        imageURL: undefined,
+        link: "https://www.thedrum.com/news/story",
+        text: "Story",
+        title: "Story",
+      },
+    ]);
   });
 });
 

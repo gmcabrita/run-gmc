@@ -11,27 +11,21 @@ describe("ccpjDestaques scraper", () => {
     expect(result.title).toBe("CCPJ - Destaques");
     expect(result.description).toBe("CCPJ - Destaques");
     expect(result.language).toBe("pt");
-
-    expect(result.entries).toHaveLength(2);
-
-    const first = result.entries[0];
-    expect(first.id).toBe(
-      "https://www.ccpj.pt/pt/informacao/cooptacao-da-presidente-da-ccpj-para-o-trienio-20252028/",
-    );
-    expect(first.link).toBe(
-      "https://www.ccpj.pt/pt/informacao/cooptacao-da-presidente-da-ccpj-para-o-trienio-20252028/",
-    );
-    expect(first.title).toBe("Cooptação da Presidente da CCPJ para o triénio 2025/2028");
-    expect(first.text).toBe("<strong>Categoria:</strong> Divulgações");
-    expect(first.datetime).toBeInstanceOf(Date);
-  });
-
-  it("ignores non-Destaques links on the page", async () => {
-    const result = await parse(html);
-
-    for (const entry of result.entries) {
-      expect(entry.link).toContain("https://www.ccpj.pt/pt/informacao/");
-      expect(entry.title).toBeTruthy();
-    }
+    expect(result.entries).toEqual([
+      {
+        datetime: new Date(2026, 1, 11, 16, 27, 46),
+        id: "https://www.ccpj.pt/pt/informacao/cooptacao-da-presidente-da-ccpj-para-o-trienio-20252028/",
+        link: "https://www.ccpj.pt/pt/informacao/cooptacao-da-presidente-da-ccpj-para-o-trienio-20252028/",
+        text: "<strong>Categoria:</strong> Divulgações",
+        title: "Cooptação da Presidente da CCPJ para o triénio 2025/2028",
+      },
+      {
+        datetime: new Date(2026, 1, 2, 9, 27, 11),
+        id: "https://www.ccpj.pt/pt/informacao/28a-edicao-premio-ami-jornalismo-contra-a-indiferenca/",
+        link: "https://www.ccpj.pt/pt/informacao/28a-edicao-premio-ami-jornalismo-contra-a-indiferenca/",
+        text: "<strong>Categoria:</strong> Divulgações",
+        title: "28.ª edição Prémio AMI - Jornalismo Contra a Indiferença",
+      },
+    ]);
   });
 });

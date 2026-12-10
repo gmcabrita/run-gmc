@@ -3,7 +3,7 @@ import { parse } from "./kernelShBlog";
 import html from "./__fixtures__/kernel-sh-blog.html";
 
 describe("kernelShBlog scraper", () => {
-  it("parses feed metadata", () => {
+  it("extracts posts from Next.js data sorted newest first", () => {
     const result = parse(html);
 
     expect(result.id).toBe("https://www.kernel.sh/blog");
@@ -12,11 +12,6 @@ describe("kernelShBlog scraper", () => {
     expect(result.description).toBe("Engineering Blog for Fast Browser Agents");
     expect(result.language).toBe("en");
     expect(result.entries).toHaveLength(3);
-  });
-
-  it("extracts posts from Next.js data sorted newest first", () => {
-    const result = parse(html);
-
     expect(result.entries[0]).toEqual({
       datetime: new Date("2026-06-05T13:00:00.000Z"),
       id: "https://www.kernel.sh/blog/firecracker-faster",

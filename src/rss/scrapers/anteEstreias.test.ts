@@ -3,7 +3,7 @@ import { parse } from "./anteEstreias";
 import html from "./__fixtures__/ante-estreias.html";
 
 describe("anteEstreias scraper", () => {
-  it("parses feed metadata", () => {
+  it("extracts external URLs only", () => {
     const result = parse(html);
 
     expect(result.id).toBe(
@@ -14,10 +14,6 @@ describe("anteEstreias scraper", () => {
     );
     expect(result.title).toBe("Ante-Estreias Cinema");
     expect(result.language).toBe("pt");
-  });
-
-  it("extracts external URLs only", () => {
-    const result = parse(html);
 
     expect(result.entries.map((entry) => entry.link)).toEqual([
       "https://cinemametropolis.com/ganha-convites-masters-of-the-universe-lisboa-e-porto/",

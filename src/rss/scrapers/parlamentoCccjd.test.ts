@@ -1,9 +1,8 @@
-import { env } from "cloudflare:workers";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UpstreamStatusError } from "@platform/http";
+import { USERAGENT } from "@rss/common";
 import { makeTestLayer, runTest } from "../../testing";
-import { makeWorker } from "../../worker";
 import { getParlamentoCccjd, parseParlamentoCccjd } from "./parlamentoCccjd";
 import html from "./__fixtures__/parlamento-cccjd.html";
 
@@ -123,23 +122,21 @@ describe("parlamentoCccjd scraper", () => {
     expect(result.entries).toEqual([]);
   });
 
-  it("serves the registered RSS endpoint through the authenticated HTTP relay", async () => {
+  it("fetches the page through the authenticated HTTP relay", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(createParlamentoResponse());
-    const response = await makeWorker({ ...env, ...relayEnv }).fetch(
-      new Request("https://run.gmcabrita.com/rss.parlamentoCccjd"),
-    );
+    const result = await runTest(getParlamentoCccjd, relayLayer);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [input, init] = fetchSpy.mock.calls[0];
     const request = new Request(input, init);
     expect(request.url).toBe(`${relayEnv.HTTP_RELAY_URL}/${PAGE_URL}`);
     expect(request.headers.get("authorization")).toBe("Bearer relay-token");
     expect(request.headers.get("accept")).toBe("text/html");
-    expect(request.headers.get("user-agent")).toBeTruthy();
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Content-Type")).toBe("application/rss+xml; charset=utf-8");
-    const rss = await response.text();
-    expect(rss).toContain("Agenda: 49 - Ordinária");
-    expect(rss).toContain("Agendas, audições, audiências, iniciativas e petições");
+    expect(request.headers.get("user-agent")).toBe(USERAGENT);
+    expect(result.description).toBe(
+      "Agendas, audições, audiências, iniciativas e petições da XVII Legislatura.",
+    );
+    expect(result.entries).toHaveLength(10);
+    expect(result.entries[0].title).toBe("Agenda: 49 - Ordinária");
   });
 
   it("fails when the source request fails", async () => {

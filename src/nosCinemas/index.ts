@@ -99,7 +99,7 @@ export function normalizeNosCinemasText(value: string): string {
     .trim();
 }
 
-export function getNosCinemasSearchUrl(keyword: string, resultsOffset = 0): string {
+function getNosCinemasSearchUrl(keyword: string, resultsOffset = 0): string {
   const url = new URL(
     "/content/cinemas/language-masters/pt/cinemas.searchresults.json/_jcr_content/root/header/search",
     NOS_CINEMAS_ORIGIN,
@@ -121,7 +121,7 @@ export function getNosCinemasMovieSessionsUrl(aggregateFormatNumber: string): st
 // Converts a search result URL such as
 // "/content/cinemas/language-masters/pt/filmes/dune---duna--parte-tres-.html"
 // into the public page URL "https://www.cinemas.nos.pt/filmes/dune---duna--parte-tres-".
-export function getNosCinemasMoviePageUrl(searchResultUrl: string): string {
+function getNosCinemasMoviePageUrl(searchResultUrl: string): string {
   const path = searchResultUrl.replace(NOS_CINEMAS_CONTENT_ROOT, "").replace(/\.html$/, "");
   return new URL(path, NOS_CINEMAS_ORIGIN).href;
 }
@@ -286,7 +286,7 @@ export type NosCinemasRequestFailure =
 
 // Timeouts, network failures, and server side errors are transient.
 // Client errors (4xx) and parse failures are not, so they fail immediately.
-export function isRetryableNosCinemasFailure(failure: NosCinemasRequestFailure): boolean {
+function isRetryableNosCinemasFailure(failure: NosCinemasRequestFailure): boolean {
   switch (failure._tag) {
     case "NosCinemasRequestError":
       return failure.status >= 500 || failure.status === 429;
@@ -321,7 +321,7 @@ const decodeNosCinemasUpstreamServiceError = Schema.decodeUnknownOption(
 // The sessions endpoint answers 502 with
 // {"status":"NOK","errorCode":"NOK-500","errorMessage":"Upstream service error"}
 // for movies that have no sessions scheduled yet.
-export function isNosCinemasUpstreamServiceError(status: number, body: string): boolean {
+function isNosCinemasUpstreamServiceError(status: number, body: string): boolean {
   if (status !== 502) {
     return false;
   }

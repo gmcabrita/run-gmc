@@ -6,15 +6,12 @@ import json from "./__fixtures__/marktest-bareme-radio-rank.json";
 describe("marktestBaremeRadioRank scraper", () => {
   const result = parse(Schema.decodeSync(BaremeRadioRankPayloadSchema)(json));
 
-  it("returns feed metadata", () => {
+  it("creates one entry per wave, newest first", () => {
     expect(result.id).toBe("https://www.marktest.com/BaremeRadioRank/");
     expect(result.link).toBe("https://www.marktest.com/BaremeRadioRank/");
     expect(result.title).toBe("Marktest Bareme Rádio RANK");
     expect(result.language).toBe("pt");
-  });
-
-  it("creates one entry per wave, newest first", () => {
-    expect(result.entries.length).toBe(6);
+    expect(result.entries).toHaveLength(6);
 
     const entry = result.entries[0];
     expect(entry.title).toBe("Bareme Rádio RANK - Vaga de Setembro 2026 (Mai-Set)");

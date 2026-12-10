@@ -11,32 +11,20 @@ describe("adsOfTheWorldBlog scraper", () => {
     expect(result.title).toBe("Highlighted Campaigns – Ads of the World");
     expect(result.description).toBe("Highlighted Campaigns – Ads of the World");
     expect(result.language).toBe("en");
-
-    expect(result.entries.length).toBeGreaterThan(0);
-
-    const firstEntry = result.entries[0];
-    expect(firstEntry.id).toContain("https://www.adsoftheworld.com/campaigns/");
-    expect(firstEntry.link).toContain("https://www.adsoftheworld.com/campaigns/");
-    expect(firstEntry.title).toBeTruthy();
-    expect(firstEntry.imageURL).toBeTruthy();
-  });
-
-  it("extracts all entries from the page", async () => {
-    const result = await parse(html);
-
-    // Verify each entry has required fields
-    for (const entry of result.entries) {
-      expect(entry.id).toBeTruthy();
-      expect(entry.link).toBeTruthy();
-      expect(entry.title).toBeTruthy();
-    }
-  });
-
-  it("formats title with brand, campaign and agency", async () => {
-    const result = await parse(html);
-
-    // First entry should be "auto.rubusiness | Off to '26! | Agency: Shchi"
-    const firstEntry = result.entries[0];
-    expect(firstEntry.title).toBe("auto.rubusiness | Off to '26! | Agency: Shchi");
+    expect(result.entries).toHaveLength(60);
+    expect(result.entries[0]).toEqual({
+      id: "https://www.adsoftheworld.com/campaigns/off-to-26",
+      imageURL: "https://image.adsoftheworld.com/dwyhdutn492eeirmxtxdmcxyyp06",
+      link: "https://www.adsoftheworld.com/campaigns/off-to-26",
+      text: "auto.rubusiness | Off to '26! | Agency: Shchi",
+      title: "auto.rubusiness | Off to '26! | Agency: Shchi",
+    });
+    expect(result.entries.at(-1)).toEqual({
+      id: "https://www.adsoftheworld.com/campaigns/could-have-been-a-heineken",
+      imageURL: "https://image.adsoftheworld.com/65ckp1zol2bjp3mp748g5voma5h3",
+      link: "https://www.adsoftheworld.com/campaigns/could-have-been-a-heineken",
+      text: "Heineken | Could Have Been a Heineken | Agency: LePub Milan",
+      title: "Heineken | Could Have Been a Heineken | Agency: LePub Milan",
+    });
   });
 });

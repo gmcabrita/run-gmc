@@ -35,7 +35,7 @@ export function getDefaultCredentials(env: XCredentialsBindings): XCredentials {
   };
 }
 
-export function getPublicAccountCredentials(
+function getPublicAccountCredentials(
   env: XCredentialsBindings,
   account: PublicAccountIndex,
 ): XCredentials {
@@ -58,7 +58,7 @@ export function getPublicAccountCredentials(
   }
 }
 
-export function getRandomPublicAccountIndex(): PublicAccountIndex {
+function getRandomPublicAccountIndex(): PublicAccountIndex {
   const index = Math.floor(Math.random() * PUBLIC_ACCOUNT_INDICES.length);
 
   switch (index) {

@@ -14,10 +14,6 @@ describe("waltDisneyPressReleases scraper", () => {
     );
     expect(result.language).toBe("en");
     expect(result.entries).toHaveLength(3);
-  });
-
-  it("parses title, link and datetime from a card", async () => {
-    const result = await parse(html);
 
     const firstEntry = result.entries[0];
     expect(firstEntry.id).toBe(
@@ -30,10 +26,6 @@ describe("waltDisneyPressReleases scraper", () => {
       "The Walt Disney Company To Participate In The Morgan Stanley Technology, Media &amp; Telecom Conference",
     );
     expect(firstEntry.datetime).toEqual(new Date("2026-02-25T00:00:00+00:00"));
-  });
-
-  it("ignores feature-row cards and resolves relative links", async () => {
-    const result = await parse(html);
 
     const allLinks = result.entries.map((entry) => entry.link);
     expect(allLinks).not.toContain(

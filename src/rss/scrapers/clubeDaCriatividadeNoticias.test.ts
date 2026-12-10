@@ -7,19 +7,14 @@ async function parseFixture() {
 }
 
 describe("clubeDaCriatividadeNoticias scraper", () => {
-  it("returns feed metadata", async () => {
+  it("parses every news card on the page", async () => {
     const result = await parseFixture();
 
     expect(result.id).toBe("https://www.clubedacriatividade.pt/lista-de-noticias/");
     expect(result.link).toBe("https://www.clubedacriatividade.pt/lista-de-noticias/");
     expect(result.title).toBe("Clube da Criatividade - Notícias");
     expect(result.language).toBe("pt");
-  });
-
-  it("parses every news card on the page", async () => {
-    const result = await parseFixture();
-
-    expect(result.entries.length).toBe(12);
+    expect(result.entries).toHaveLength(12);
     expect(result.entries[0]).toEqual({
       datetime: new Date("2026-10-16T00:00:00Z"),
       id: "https://www.clubedacriatividade.pt/noticia/2026-lista-a-liderada-por-judite-mota-e-joao-madeira-candidata-se-a-direcao-do-ccp-para-o-bienio-2026-2028/",
@@ -42,10 +37,20 @@ describe("clubeDaCriatividadeNoticias scraper", () => {
   it("gives every entry a date", async () => {
     const result = await parseFixture();
 
-    for (const entry of result.entries) {
-      expect(entry.datetime).toBeInstanceOf(Date);
-    }
-    expect(result.entries.at(-1)?.datetime).toEqual(new Date("2026-09-25T00:00:00Z"));
+    expect(result.entries.map((entry) => entry.datetime)).toEqual([
+      new Date("2026-10-16T00:00:00Z"),
+      new Date("2026-10-14T00:00:00Z"),
+      new Date("2026-10-13T00:00:00Z"),
+      new Date("2026-10-13T00:00:00Z"),
+      new Date("2026-10-09T00:00:00Z"),
+      new Date("2026-10-09T00:00:00Z"),
+      new Date("2026-10-09T00:00:00Z"),
+      new Date("2026-10-08T00:00:00Z"),
+      new Date("2026-10-07T00:00:00Z"),
+      new Date("2026-10-02T00:00:00Z"),
+      new Date("2026-09-28T00:00:00Z"),
+      new Date("2026-09-25T00:00:00Z"),
+    ]);
   });
 
   it("returns undefined for an unknown month", () => {

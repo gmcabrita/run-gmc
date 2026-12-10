@@ -12,32 +12,19 @@ describe("kitLangtonBlog scraper", () => {
     expect(result.description).toBe("Kit Langton");
     expect(result.language).toBe("en");
 
-    expect(result.entries.length).toBeGreaterThan(0);
-
-    const firstEntry = result.entries[0];
-    expect(firstEntry.id).toBeTruthy();
-    expect(firstEntry.link).toBeTruthy();
-    expect(firstEntry.title).toBeTruthy();
-  });
-
-  it("extracts all entries from the page", async () => {
-    const result = await parse(html);
-
-    // Verify each entry has required fields
-    for (const entry of result.entries) {
-      expect(entry.id).toBeTruthy();
-      expect(entry.link).toBeTruthy();
-      expect(entry.title).toBeTruthy();
-    }
-  });
-
-  it("uses title as text instead of date", async () => {
-    const result = await parse(html);
-
-    // Verify text equals title and doesn't contain date patterns
-    for (const entry of result.entries) {
-      expect(entry.text).toBe(entry.title);
-      expect(entry.text).not.toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
-    }
+    expect(result.entries).toEqual([
+      {
+        id: "https://www.kitlangton.com/posts/an-ancient-hortation",
+        link: "https://www.kitlangton.com/posts/an-ancient-hortation",
+        text: "The Ovoid Conglomerate",
+        title: "The Ovoid Conglomerate",
+      },
+      {
+        id: "https://www.kitlangton.com/posts/spare-thoughts-on-app-design",
+        link: "https://www.kitlangton.com/posts/spare-thoughts-on-app-design",
+        text: "Spare Thoughts on App Design",
+        title: "Spare Thoughts on App Design",
+      },
+    ]);
   });
 });

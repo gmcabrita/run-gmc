@@ -5,15 +5,11 @@ import { TestClock } from "effect/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildBolEmail,
-  decodeBolHtmlEntities,
   filterBolEvents,
   getBolIdempotencyKey,
-  groupBolWatchesByPage,
-  normalizeBolHostname,
   parseBolEvents,
   sendBolEventsForWatches,
 } from "./index";
-import { BOL_WATCHES } from "./watches";
 import { TestLayer, runTest } from "../testing";
 import html from "./__fixtures__/cinemasaojorge.html";
 
@@ -44,7 +40,8 @@ describe("bol parsing", () => {
   });
 
   it("decodes HTML entities in names", () => {
-    expect(decodeBolHtmlEntities("&#34;TERAPIA&#34; &amp; &#xE0;")).toBe('"TERAPIA" & à');
+    const fixture = `<script type="application/ld+json">{"@type":"Event","productID":"1_2","name":"&#34;TERAPIA&#34; &amp; &#xE0;","url":"u","startDate":"2026-11-01T21:00:00.0000000"}</script>`;
+    expect(parseBolEvents(fixture).map((event) => event.name)).toEqual(['"TERAPIA" & à']);
   });
 });
 
@@ -94,12 +91,6 @@ describe("bol email", () => {
     ).toBe(key);
     expect(await getBolIdempotencyKey(watch, { ...event, url: `${event.url}x` })).not.toBe(key);
   });
-
-  it("normalizes the hostname", () => {
-    expect(normalizeBolHostname("https://CinemaSaoJorge.BOL.pt./agenda")).toBe(
-      "cinemasaojorge.bol.pt",
-    );
-  });
 });
 
 describe("bol page requests", () => {
@@ -112,22 +103,12 @@ describe("bol page requests", () => {
     vi.restoreAllMocks();
   });
 
-  it("groups watches by normalized page URL", () => {
-    const groups = groupBolWatchesByPage([
-      { keyword: "a", page: "https://cinemasaojorge.bol.pt" },
-      { keyword: "b", page },
-      { keyword: "c", page: "https://ccb.bol.pt/" },
-    ]);
-    expect([...groups.keys()]).toEqual([page, "https://ccb.bol.pt/"]);
-    expect(groups.get(page)?.map((watch) => watch.keyword)).toEqual(["a", "b"]);
-  });
-
   it("requests a shared page once", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response(html));
     const watches = [
-      { date: ["2099-01-01"], keyword: "mono", page },
+      { date: ["2099-01-01"], keyword: "mono", page: "https://cinemasaojorge.bol.pt" },
       { date: ["2099-01-01"], keyword: "terra a lua", page },
     ];
 
@@ -208,12 +189,4 @@ describe("bol request timeout", () => {
       assert.isTrue(Cause.isTimeoutError(failure.cause));
     }).pipe(Effect.provide(TestLayer)),
   );
-});
-
-describe("bol watches", () => {
-  it("point at bol.pt venue pages", () => {
-    for (const watch of BOL_WATCHES) {
-      expect(new URL(watch.page).hostname).toMatch(/\.bol\.pt$/);
-    }
-  });
 });

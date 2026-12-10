@@ -55,7 +55,10 @@ describe("cinecartaz passatempo question", () => {
     mockCinecartazPages({});
     const response = await requestEndpoint();
 
-    expect(await response.json()).toEqual([
+    expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
+    const body = new TextDecoder("utf-8").decode(await response.arrayBuffer());
+    expect(body).toContain("será colocada");
+    expect(JSON.parse(body)).toEqual([
       expect.objectContaining({ posted: false, url: FIRST_PASSATEMPO_URL }),
       expect.objectContaining({ posted: false, url: SECOND_PASSATEMPO_URL }),
     ]);
@@ -74,16 +77,6 @@ describe("cinecartaz passatempo question", () => {
     mockCinecartazPages({ [PASSATEMPOS_URL]: 503 });
 
     await expect(runTest(sendCinecartazQuestionsByEmail)).rejects.toThrow("returned 503");
-  });
-
-  it("serves the endpoint response as utf-8 JSON", async () => {
-    mockCinecartazPages({});
-    const response = await requestEndpoint();
-
-    expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
-    const body = new TextDecoder("utf-8").decode(await response.arrayBuffer());
-    expect(body).toContain('"posted":false');
-    expect(body).toContain("será colocada");
   });
 
   it("reports the question as not posted while the placeholder is shown", async () => {

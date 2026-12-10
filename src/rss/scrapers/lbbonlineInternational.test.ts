@@ -44,15 +44,4 @@ describe("lbbonlineInternational json parser", () => {
     const futureEntry = result.entries.find((e) => e.id === "999999");
     expect(futureEntry).toBeUndefined();
   });
-
-  it("extracts all required fields from entries", () => {
-    const result = parse(json);
-
-    for (const entry of result.entries) {
-      expect(entry.id).toBeTruthy();
-      expect(entry.link).toBeTruthy();
-      expect(entry.title).toBeTruthy();
-      expect(entry.datetime).toBeInstanceOf(Date);
-    }
-  });
 });

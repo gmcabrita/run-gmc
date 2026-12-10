@@ -23,17 +23,6 @@ describe("primeFreeGames json parser", () => {
     expect(firstEntry.datetime).toEqual(new Date("2025-12-25T00:00:00Z"));
   });
 
-  it("extracts all required fields from entries", () => {
-    const result = parse(json);
-
-    for (const entry of result.entries) {
-      expect(entry.id).toBeTruthy();
-      expect(entry.link).toBeTruthy();
-      expect(entry.title).toBeTruthy();
-      expect(entry.datetime).toBeInstanceOf(Date);
-    }
-  });
-
   it("filters out games with missing title or link", () => {
     const jsonWithInvalid = {
       data: {

@@ -4,32 +4,14 @@ import { get, parse } from "./cinemateca";
 import html from "./__fixtures__/cinemateca.html";
 
 describe("cinemateca scraper", () => {
-  it("parses screenings from HTML", async () => {
+  it("parses movie details correctly", async () => {
     const result = await parse(html);
 
     expect(result.id).toBe("https://www.cinemateca.pt/Programacao.aspx");
     expect(result.link).toBe("https://www.cinemateca.pt/Programacao.aspx");
     expect(result.title).toBe("Programação Cinemateca");
     expect(result.language).toBe("pt");
-
-    expect(result.entries.length).toBe(4);
-  });
-
-  it("extracts all required fields from entries", async () => {
-    const result = await parse(html);
-
-    expect(result.entries.length).toBeGreaterThan(0);
-
-    for (const entry of result.entries) {
-      expect(entry.id).toBeTruthy();
-      expect(entry.link).toBeTruthy();
-      expect(entry.title).toBeTruthy();
-      expect(entry.datetime).toBeInstanceOf(Date);
-    }
-  });
-
-  it("parses movie details correctly", async () => {
-    const result = await parse(html);
+    expect(result.entries).toHaveLength(4);
 
     const firstEntry = result.entries[0];
     expect(firstEntry.id).toBe(

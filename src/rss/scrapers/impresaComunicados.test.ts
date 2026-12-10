@@ -3,7 +3,7 @@ import { parse } from "./impresaComunicados";
 import html from "./__fixtures__/impresa-comunicados.html";
 
 describe("impresaComunicados scraper", () => {
-  it("parses comunicados from HTML", async () => {
+  it("correctly parses entry details", async () => {
     const result = await parse(html);
 
     expect(result.id).toBe("https://www.impresa.pt/pt/comunicados");
@@ -12,36 +12,34 @@ describe("impresaComunicados scraper", () => {
     expect(result.description).toBe("Impresa – Comunicados");
     expect(result.language).toBe("pt");
 
-    expect(result.entries.length).toBeGreaterThan(0);
-
-    const firstEntry = result.entries[0];
-    expect(firstEntry.id).toBeTruthy();
-    expect(firstEntry.link).toBeTruthy();
-    expect(firstEntry.title).toBeTruthy();
-    expect(firstEntry.datetime).toBeInstanceOf(Date);
-  });
-
-  it("extracts all entries from the page", async () => {
-    const result = await parse(html);
-
-    // Verify each entry has required fields
-    for (const entry of result.entries) {
-      expect(entry.id).toBeTruthy();
-      expect(entry.link).toBeTruthy();
-      expect(entry.title).toBeTruthy();
-      expect(entry.datetime).toBeInstanceOf(Date);
-    }
-  });
-
-  it("correctly parses entry details", async () => {
-    const result = await parse(html);
-
-    // Check specific entry details from our fixture
-    expect(result.entries.length).toBe(3);
-
-    const firstEntry = result.entries[0];
-    expect(firstEntry.link).toContain("sdistribution.impresa.pt");
-    expect(firstEntry.title).toContain("Impresa");
-    expect(firstEntry.datetime?.toISOString()).toBe("2025-12-28T21:32:43.000Z");
+    const first =
+      "https://sdistribution.impresa.pt/data/content/binaries/1bb/c18/0dee9453-ad3a-4407-8d29-d3212e5aa5be/Comunicado--Informacao-Financeira-28.12.2025_PT.pdf";
+    const second =
+      "https://sdistribution.impresa.pt/data/content/binaries/impresa/8d54e6ea-ce70-4da4-a829-64bda62e5225/AUDIENCIAS_Nov25.pdf";
+    const third =
+      "https://sdistribution.impresa.pt/data/content/binaries/8c0/373/1b4573aa-e2c4-42e7-afcc-e37e8b46c29a/Comunicado-IMPRESA-INFORMA-SOBRE-ACORDO-DE-INVESTIMENTO-E-PARCERIA-ESTRATEGICA.pdf";
+    expect(result.entries).toEqual([
+      {
+        datetime: new Date("2025-12-28T21:32:43.000Z"),
+        id: first,
+        link: first,
+        text: "Impresa - SGPS, SA informa sobre informacao financeira",
+        title: "Impresa - SGPS, SA informa sobre informacao financeira",
+      },
+      {
+        datetime: new Date("2025-12-02T17:30:00.000Z"),
+        id: second,
+        link: second,
+        text: "Audiencias SIC em Novembro de 2025",
+        title: "Audiencias SIC em Novembro de 2025",
+      },
+      {
+        datetime: new Date("2025-11-26T18:47:14.000Z"),
+        id: third,
+        link: third,
+        text: "IMPRESA - SGPS, SA informa sobre acordo de investimento e parceria estrategica",
+        title: "IMPRESA - SGPS, SA informa sobre acordo de investimento e parceria estrategica",
+      },
+    ]);
   });
 });

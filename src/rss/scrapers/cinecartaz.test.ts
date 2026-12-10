@@ -11,23 +11,14 @@ describe("cinecartaz scraper", () => {
     expect(result.title).toBe("Passatempos | Cinecartaz");
     expect(result.description).toBe("Passatempos | Cinecartaz");
     expect(result.language).toBe("pt");
-
-    expect(result.entries.length).toBeGreaterThan(0);
-
-    const firstEntry = result.entries[0];
-    expect(firstEntry.id).toContain("https://cinecartaz.publico.pt/passatempos/");
-    expect(firstEntry.link).toContain("https://cinecartaz.publico.pt/passatempos/");
-    expect(firstEntry.title).toBeTruthy();
-  });
-
-  it("extracts all entries from the page", async () => {
-    const result = await parse(html);
-
-    // Verify each entry has required fields
-    for (const entry of result.entries) {
-      expect(entry.id).toBeTruthy();
-      expect(entry.link).toBeTruthy();
-      expect(entry.title).toBeTruthy();
-    }
+    expect(result.entries).toEqual([
+      {
+        id: "https://cinecartaz.publico.pt/passatempos/familia-aluguer-cinemas-24-dezembro-414717",
+        imageURL: "https://imagens.publico.pt/imagens.aspx/820152?tp=KM&amp;db=IMAGENS",
+        link: "https://cinecartaz.publico.pt/passatempos/familia-aluguer-cinemas-24-dezembro-414717",
+        text: "Família de Aluguer | Nos cinemas a 8 de Janeiro",
+        title: "Família de Aluguer | Nos cinemas a 8 de Janeiro",
+      },
+    ]);
   });
 });

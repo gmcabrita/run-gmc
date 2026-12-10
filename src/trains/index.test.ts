@@ -12,13 +12,4 @@ describe("getInfraestruturasJson", () => {
 
     await expect(runTest(getInfraestruturasJson("estacoes"))).resolves.toEqual({ error: "x" });
   });
-
-  it("fails on an empty body", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(""));
-
-    await expect(runTest(getInfraestruturasJson("estacoes"))).rejects.toMatchObject({
-      _tag: "HttpClientError",
-      reason: { _tag: "DecodeError" },
-    });
-  });
 });

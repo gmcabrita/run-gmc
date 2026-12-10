@@ -11,23 +11,21 @@ describe("ercNoticias scraper", () => {
     expect(result.title).toBe("Noticias ERC");
     expect(result.description).toBe("Noticias ERC");
     expect(result.language).toBe("pt");
-
-    expect(result.entries.length).toBeGreaterThan(0);
-
-    const firstEntry = result.entries[0];
-    expect(firstEntry.id).toContain("https://www.erc.pt/pt/a-erc/noticias/");
-    expect(firstEntry.link).toContain("https://www.erc.pt/pt/a-erc/noticias/");
-    expect(firstEntry.title).toBeTruthy();
-  });
-
-  it("extracts all entries from the page", async () => {
-    const result = await parse(html);
-
-    // Verify each entry has required fields
-    for (const entry of result.entries) {
-      expect(entry.id).toBeTruthy();
-      expect(entry.link).toBeTruthy();
-      expect(entry.title).toBeTruthy();
-    }
+    expect(result.entries).toHaveLength(10);
+    expect(result.entries.slice(0, 2)).toEqual([
+      {
+        id: "https://www.erc.pt/pt/a-erc/noticias/votos-de-boas-festas------/",
+        link: "https://www.erc.pt/pt/a-erc/noticias/votos-de-boas-festas------/",
+        text: "A ERC deseja a todos um Feliz Natal e um Pr&oacute;spero 2026!",
+        title: "Votos de Boas Festas!",
+      },
+      {
+        id: "https://www.erc.pt/pt/a-erc/noticias/erc-coloca-regulamento-relativo-as-regras-sobre-a-transparencia-dos-principais-meios-de-financiamento-em-consulta-publica/",
+        link: "https://www.erc.pt/pt/a-erc/noticias/erc-coloca-regulamento-relativo-as-regras-sobre-a-transparencia-dos-principais-meios-de-financiamento-em-consulta-publica/",
+        text: "A altera&ccedil;&atilde;o ao regulamento visa dar cumprimento ao disposto no artigo 6.&ordm; do Regulamento Europeu Liberdade dos Meios de Comunica&ccedil;&atilde;o Social.",
+        title:
+          "ERC coloca Regulamento relativo às regras sobre a transparência dos principais meios de financiamento em consulta pública",
+      },
+    ]);
   });
 });

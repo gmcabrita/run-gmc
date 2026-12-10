@@ -75,7 +75,7 @@ const NAMED_HTML_ENTITIES: ReadonlyMap<string, string> = new Map([
 ]);
 
 // bol.pt HTML-encodes event names inside the JSON, e.g. "&#34;TERAPIA&#34;".
-export function decodeBolHtmlEntities(value: string): string {
+function decodeBolHtmlEntities(value: string): string {
   return value.replaceAll(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (entity, code: string) => {
     if (code.startsWith("#x") || code.startsWith("#X")) {
       return String.fromCodePoint(Number.parseInt(code.slice(2), 16));
@@ -133,7 +133,7 @@ async function sha256Hex(value: string): Promise<string> {
 
 // The URL parser lowercases the hostname and encodes non ASCII labels as
 // punycode. A trailing dot ("x.bol.pt.") names the same host, so it is removed.
-export function normalizeBolHostname(page: string): string {
+function normalizeBolHostname(page: string): string {
   return new URL(page).hostname.replace(/\.$/, "");
 }
 
@@ -172,9 +172,7 @@ const fetchBolPage = Effect.fn("bol.fetchPage")(function* (url: string) {
 
 // Groups watches by page URL so each page is requested once per run.
 // URLs are normalized, so "https://x.bol.pt" and "https://x.bol.pt/" share a group.
-export function groupBolWatchesByPage(
-  watches: ReadonlyArray<BolWatch>,
-): Map<string, Array<BolWatch>> {
+function groupBolWatchesByPage(watches: ReadonlyArray<BolWatch>): Map<string, Array<BolWatch>> {
   const groups = new Map<string, Array<BolWatch>>();
   for (const watch of watches) {
     const page = new URL(watch.page).href;

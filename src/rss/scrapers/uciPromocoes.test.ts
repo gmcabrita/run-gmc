@@ -14,7 +14,7 @@ describe("uciPromocoes json parser", () => {
     expect(result.description).toBe("Promoções UCI Cinemas Portugal");
     expect(result.language).toBe("pt");
 
-    expect(result.entries.length).toBeGreaterThan(0);
+    expect(result.entries).toHaveLength(111);
 
     const firstEntry = result.entries[0];
     expect(firstEntry.id).toBe("14951");
@@ -31,43 +31,36 @@ describe("uciPromocoes json parser", () => {
     expect(firstEntry.datetime).toEqual(new Date("2025-12-15T15:26:49+00:00"));
   });
 
-  it("uses header as title when available, falls back to name", () => {
-    const result = parse(json);
-
-    // First entry has header, should use header
-    expect(result.entries[0].title).toBe(
-      "Estreias Warner Bros 2026 | Habilite-se a ganhar um ano de cinema grátis!",
-    );
-  });
-
   it("strips HTML tags from introText", () => {
     const result = parse(json);
 
-    // All entries should have plain text without HTML tags
-    for (const entry of result.entries) {
-      expect(entry.text).not.toContain("<p>");
-      expect(entry.text).not.toContain("</p>");
-      expect(entry.text).not.toContain("<strong>");
-      expect(entry.text).not.toContain("</strong>");
-    }
+    expect(result.entries[2]?.text).toBe(
+      'Compre os seus bilhetes online para ser um dos primeiros a ver "Avatar: Fogo e Cinzas" e leve uma carta colecionável do filme para casa!',
+    );
   });
 
-  it("extracts all required fields from entries", () => {
-    const result = parse(json);
+  it("falls back to name when header is missing", () => {
+    const result = parse([
+      {
+        createDate: "2025-12-01T10:00:00+00:00",
+        header: null,
+        introText: "<p>Promo text</p>",
+        name: "Promo name",
+        nodeId: 1,
+        url: "/promocoes/promo/",
+      },
+    ]);
 
-    for (const entry of result.entries) {
-      expect(entry.id).toBeTruthy();
-      expect(entry.link).toBeTruthy();
-      expect(entry.title).toBeTruthy();
-      expect(entry.datetime).toBeInstanceOf(Date);
-    }
-  });
-
-  it("constructs correct image URLs", () => {
-    const result = parse(json);
-
-    const entryWithImage = result.entries.find((e) => e.imageURL);
-    expect(entryWithImage?.imageURL).toMatch(/^https:\/\/www\.ucicinemas\.pt\//);
+    expect(result.entries).toEqual([
+      {
+        datetime: new Date("2025-12-01T10:00:00Z"),
+        id: "1",
+        imageURL: undefined,
+        link: "https://www.ucicinemas.pt/promocoes/promo/",
+        text: "Promo text",
+        title: "Promo name",
+      },
+    ]);
   });
 });
 
@@ -92,7 +85,7 @@ describe("uciPromocoes get", () => {
 
     const result = await runTest(get);
 
-    expect(result.entries.length).toBeGreaterThan(0);
+    expect(result.entries).toHaveLength(111);
     const calls = fetchSpy.mock.calls.map(([input, init]) => ({
       init,
       request: new Request(input, init),

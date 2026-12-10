@@ -74,7 +74,7 @@ function resolveArticleUrl(value: string | undefined): string | undefined {
 }
 
 // Bylines look like "by Staff | 30 September 2026". Some list layouts have no byline.
-export function parseBylineDate(byline: string): Date | undefined {
+function parseBylineDate(byline: string): Date | undefined {
   const match = byline.match(/(\d{1,2}) ([A-Za-z]+) (\d{4})/);
   if (!match) {
     return undefined;

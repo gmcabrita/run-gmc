@@ -37,7 +37,7 @@ const html = `
 `;
 
 describe("autoRegulacaoPublicitariaDeliberacoes scraper", () => {
-  it("parses deliberacoes from HTML", async () => {
+  it("extracts links, titles, metadata, and dates", async () => {
     const result = await parse(html);
 
     expect(result.id).toBe("https://auto-regulacaopublicitaria.pt/deliberacoes/");
@@ -45,26 +45,22 @@ describe("autoRegulacaoPublicitariaDeliberacoes scraper", () => {
     expect(result.title).toBe("Deliberações ARP");
     expect(result.description).toBe("Deliberações da Auto Regulação Publicitária");
     expect(result.language).toBe("pt");
-    expect(result.entries).toHaveLength(2);
-  });
 
-  it("extracts links, titles, metadata, and dates", async () => {
-    const result = await parse(html);
-
-    expect(result.entries[0]).toEqual({
-      datetime: new Date(2026, 4, 12),
-      id: "https://auto-regulacaopublicitaria.pt/consulta-1j-2026-modelo-continente-vs-lidl-cia/",
-      link: "https://auto-regulacaopublicitaria.pt/consulta-1j-2026-modelo-continente-vs-lidl-cia/",
-      text: "Ano: 2026 | Data: Maio 12, 2026",
-      title: "Consulta 1J/2026 – MODELO CONTINENTE vs. LIDL & CIA.",
-    });
-
-    expect(result.entries[1]).toEqual({
-      datetime: new Date(2025, 6, 4),
-      id: "https://auto-regulacaopublicitaria.pt/consulta-4j-2025-modelo-continente-vs-lidl-cia/",
-      link: "https://auto-regulacaopublicitaria.pt/consulta-4j-2025-modelo-continente-vs-lidl-cia/",
-      text: "Ano: 2025 | Data: Julho 4, 2025",
-      title: "Consulta 4J/2025 – MODELO CONTINENTE vs. LIDL & CIA",
-    });
+    expect(result.entries).toEqual([
+      {
+        datetime: new Date(2026, 4, 12),
+        id: "https://auto-regulacaopublicitaria.pt/consulta-1j-2026-modelo-continente-vs-lidl-cia/",
+        link: "https://auto-regulacaopublicitaria.pt/consulta-1j-2026-modelo-continente-vs-lidl-cia/",
+        text: "Ano: 2026 | Data: Maio 12, 2026",
+        title: "Consulta 1J/2026 – MODELO CONTINENTE vs. LIDL & CIA.",
+      },
+      {
+        datetime: new Date(2025, 6, 4),
+        id: "https://auto-regulacaopublicitaria.pt/consulta-4j-2025-modelo-continente-vs-lidl-cia/",
+        link: "https://auto-regulacaopublicitaria.pt/consulta-4j-2025-modelo-continente-vs-lidl-cia/",
+        text: "Ano: 2025 | Data: Julho 4, 2025",
+        title: "Consulta 4J/2025 – MODELO CONTINENTE vs. LIDL & CIA",
+      },
+    ]);
   });
 });

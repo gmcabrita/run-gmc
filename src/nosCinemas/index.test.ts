@@ -4,17 +4,13 @@ import { HttpClientError, HttpClientRequest } from "effect/http";
 import { TestClock } from "effect/testing";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runTest } from "../testing";
+import { TestLayer, runTest } from "../testing";
 import {
   buildNosCinemasEmail,
   decodeNosCinemasBody,
   extractNosCinemasAggregateFormatNumbers,
   filterNosCinemasSessions,
   getNosCinemasIdempotencyKey,
-  getNosCinemasMoviePageUrl,
-  getNosCinemasSearchUrl,
-  isNosCinemasUpstreamServiceError,
-  isRetryableNosCinemasFailure,
   NosCinemasRequestError,
   parseNosCinemasMovieSessions,
   parseNosCinemasSearchResults,
@@ -26,28 +22,37 @@ import sessionsJson from "./__fixtures__/dune-sessions.json";
 import searchJson from "./__fixtures__/dune-search.json";
 
 describe("nosCinemas search", () => {
-  it("builds the search URL with a wildcard suffix", () => {
-    expect(getNosCinemasSearchUrl("dune")).toBe(
-      "https://www.cinemas.nos.pt/content/cinemas/language-masters/pt/cinemas.searchresults.json/_jcr_content/root/header/search?fulltext=dune&resultsOffset=0",
-    );
-    expect(getNosCinemasSearchUrl("dune", 10)).toContain("resultsOffset=10");
-  });
-
-  it("maps search result URLs to public movie pages", () => {
-    expect(
-      getNosCinemasMoviePageUrl(
-        "/content/cinemas/language-masters/pt/filmes/dune---duna--parte-tres-.html",
-      ),
-    ).toBe("https://www.cinemas.nos.pt/filmes/dune---duna--parte-tres-");
-  });
-
   it("parses search results", () => {
-    const results = parseNosCinemasSearchResults(searchJson);
-    expect(results.length).toBeGreaterThan(0);
-    expect(results[1]).toEqual({
-      title: "Dune - Duna: Parte Três",
-      url: "https://www.cinemas.nos.pt/filmes/dune---duna--parte-tres-",
-    });
+    expect(parseNosCinemasSearchResults(searchJson)).toEqual([
+      {
+        title: "Dune - Duna: Parte Três (XLVISION ATMOS)",
+        url: "https://www.cinemas.nos.pt/filmes/dune---duna--parte-tres--xlvision-atmos--562145351",
+      },
+      {
+        title: "Dune - Duna: Parte Três",
+        url: "https://www.cinemas.nos.pt/filmes/dune---duna--parte-tres-",
+      },
+      {
+        title: "Dune - Duna: Parte Três (4DX)",
+        url: "https://www.cinemas.nos.pt/filmes/dune---duna--parte-tres--4dx--542145351",
+      },
+      {
+        title: "Dune - Duna: Parte Três (XVISION ATMOS)",
+        url: "https://www.cinemas.nos.pt/filmes/dune---duna--parte-tres--xvision-atmos--552145351",
+      },
+      {
+        title: "Dune - Duna: Parte Três (ATMOS)",
+        url: "https://www.cinemas.nos.pt/filmes/dune---duna--parte-tres--atmos--512145351",
+      },
+      {
+        title: "Dune - Duna: Parte Três",
+        url: "https://www.cinemas.nos.pt/filmes/dune---duna--parte-tres-502145351",
+      },
+      {
+        title: "Dune - Duna: Parte Três (IMAX)",
+        url: "https://www.cinemas.nos.pt/filmes/dune---duna--parte-tres--imax--522145351",
+      },
+    ]);
   });
 
   it("extracts unique aggregate format numbers from a movie page", () => {
@@ -79,7 +84,7 @@ describe("nosCinemas body decoding", () => {
 describe("nosCinemas session filtering", () => {
   it("keeps all sessions when no filters are set", () => {
     const sessions = filterNosCinemasSessions(sessionsJson, { keyword: "dune" });
-    expect(sessions.length).toBeGreaterThan(10);
+    expect(sessions).toHaveLength(42);
   });
 
   it("filters by venue substring ignoring case and accents", () => {
@@ -87,10 +92,18 @@ describe("nosCinemas session filtering", () => {
       keyword: "dune",
       venue: ["palacio do gelo"],
     });
-    expect(sessions.length).toBeGreaterThan(0);
-    expect(new Set(sessions.map((session) => session.theater))).toEqual(
-      new Set(["Cinemas NOS Palácio do Gelo"]),
-    );
+    expect(sessions).toEqual([
+      {
+        date: "2026-12-15",
+        format: "2d",
+        room: "Sala 1",
+        theater: "Cinemas NOS Palácio do Gelo",
+        time: "21:00",
+        type: "Normal",
+        uuid: "ff218483-8bb4-47e8-8dbb-cb7fbe8f13e0",
+        version: "VO",
+      },
+    ]);
   });
 
   it("filters by date and venue", () => {
@@ -263,45 +276,31 @@ describe("nosCinemas request retries", () => {
     }),
   );
 
-  it("classifies failures", () => {
-    expect(isRetryableNosCinemasFailure(new Cause.TimeoutError())).toBe(true);
-    expect(isRetryableNosCinemasFailure(transportError)).toBe(true);
-    expect(
-      isRetryableNosCinemasFailure(
-        new HttpClientError.HttpClientError({
-          reason: new HttpClientError.InvalidUrlError({
-            request: HttpClientRequest.get("https://x"),
-          }),
+  effectIt.effect("retries server errors and rate limits but not invalid URLs", () =>
+    Effect.gen(function* () {
+      const invalidUrlError = new HttpClientError.HttpClientError({
+        reason: new HttpClientError.InvalidUrlError({
+          request: HttpClientRequest.get("https://x"),
         }),
-      ),
-    ).toBe(false);
-    expect(isRetryableNosCinemasFailure(requestError(503))).toBe(true);
-    expect(isRetryableNosCinemasFailure(requestError(429))).toBe(true);
-    expect(isRetryableNosCinemasFailure(requestError(404))).toBe(false);
-  });
-});
+      });
+      const cases: Array<[NosCinemasRequestFailure, number]> = [
+        [requestError(503), 2],
+        [requestError(429), 2],
+        [invalidUrlError, 1],
+      ];
+      for (const [failure, expectedAttempts] of cases) {
+        const { attempts, request } = failAttempts(failure);
+        const fiber = yield* retryNosCinemasRequest(request, { retryCount: 1 }).pipe(
+          Effect.flip,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 minute");
 
-describe("nosCinemas upstream service error", () => {
-  const body = JSON.stringify({
-    errorCode: "NOK-500",
-    errorMessage: "Upstream service error",
-    status: "NOK",
-  });
-
-  it("detects the 502 NOK-500 response", () => {
-    expect(isNosCinemasUpstreamServiceError(502, body)).toBe(true);
-  });
-
-  it("ignores other statuses and bodies", () => {
-    expect(isNosCinemasUpstreamServiceError(500, body)).toBe(false);
-    expect(isNosCinemasUpstreamServiceError(502, "<html>Bad Gateway</html>")).toBe(false);
-    expect(
-      isNosCinemasUpstreamServiceError(
-        502,
-        JSON.stringify({ errorCode: "NOK-404", status: "NOK" }),
-      ),
-    ).toBe(false);
-  });
+        assert.strictEqual(yield* Fiber.join(fiber), failure);
+        assert.strictEqual(attempts(), expectedAttempts);
+      }
+    }),
+  );
 });
 
 describe("sendNosCinemasSessionsForWatches", () => {
@@ -339,9 +338,12 @@ describe("sendNosCinemasSessionsForWatches", () => {
   }
 
   it("emails the matched sessions once and treats the upstream 502 as no sessions", async () => {
-    mockNosCinemas(() => Response.json(sessionsJson));
+    const fetchSpy = mockNosCinemas(() => Response.json(sessionsJson));
 
     const [result] = await runTest(sendNosCinemasSessionsForWatches([watch]));
+    expect(new Request(fetchSpy.mock.calls[0][0]).url).toBe(
+      "https://www.cinemas.nos.pt/content/cinemas/language-masters/pt/cinemas.searchresults.json/_jcr_content/root/header/search?fulltext=dune&resultsOffset=0",
+    );
     expect(result.sent).toBe(true);
     expect(result.matches.map((match) => match.movie)).toEqual([
       {
@@ -355,6 +357,43 @@ describe("sendNosCinemasSessionsForWatches", () => {
     const [again] = await runTest(sendNosCinemasSessionsForWatches([watch]));
     expect(again.sent).toBe(false);
   });
+
+  effectIt.effect("fails a watch on other 5xx sessions responses", () =>
+    Effect.gen(function* () {
+      const responses = [
+        () => new Response("<html>Bad Gateway</html>", { status: 502 }),
+        () =>
+          Response.json(
+            { errorCode: "NOK-500", errorMessage: "Upstream service error", status: "NOK" },
+            { status: 500 },
+          ),
+      ];
+      for (const response of responses) {
+        mockNosCinemas(response);
+        const fiber = yield* sendNosCinemasSessionsForWatches([watch]).pipe(
+          Effect.flip,
+          Effect.forkChild,
+        );
+        while (fiber.pollUnsafe() === undefined) {
+          yield* Effect.promise(
+            () =>
+              new Promise((resolve) => {
+                setTimeout(resolve, 0);
+              }),
+          );
+          yield* TestClock.adjust("10 seconds");
+        }
+
+        const error = yield* Fiber.join(fiber);
+        assert.instanceOf(error, AggregateError);
+        assert.deepStrictEqual(
+          error.errors.map((failure: Error) => failure.message),
+          ['NOS Cinemas watch "dune" failed'],
+        );
+        vi.restoreAllMocks();
+      }
+    }).pipe(Effect.provide(TestLayer)),
+  );
 
   it("reports each failed watch by keyword", async () => {
     mockNosCinemas(() => new Response("not found", { status: 404 }));

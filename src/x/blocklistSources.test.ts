@@ -2,23 +2,19 @@ import { Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTestLayer, runTest } from "../testing";
 import {
-  buildListMembersUrl,
   createTextListSource,
   createXListMembersSource,
   nobotsSource,
-  parseListMembersPage,
   UNAVAILABLE_LIST_MESSAGE,
 } from "./blocklistSources";
 import { parseScreenName, parseUserId } from "./blocklist";
 import type { BlocklistSource } from "./blocklist";
-import { XListMembersResponseSchema } from "./schemas";
 import firstPage from "./__fixtures__/list-members-page.json";
 import lastPage from "./__fixtures__/list-members-last-page.json";
 
 const testLayer = makeTestLayer({ X_BEARER: "bearer", X_COOKIE: "ct0=csrf; auth_token=token" });
 
 const fetchTargets = (source: BlocklistSource) => runTest(source.fetchTargets, testLayer);
-const parseListMembersResponse = Schema.decodeUnknownSync(XListMembersResponseSchema);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -85,29 +81,6 @@ describe("nobotsSource", () => {
 });
 
 describe("X list members source", () => {
-  it("reads user IDs and the bottom cursor", () => {
-    expect(parseListMembersPage(parseListMembersResponse(firstPage))).toEqual({
-      nextCursor: "0|2117421357531660232",
-      userIds: ["2115838373319307264", "2111907862699995136"],
-    });
-  });
-
-  it("ends on a page with no members", () => {
-    expect(parseListMembersPage(parseListMembersResponse(lastPage))).toEqual({
-      nextCursor: undefined,
-      userIds: [],
-    });
-  });
-
-  it("puts the list ID and cursor in the variables", () => {
-    const url = new URL(buildListMembersUrl("123", "0|1"));
-    expect(JSON.parse(url.searchParams.get("variables") ?? "")).toEqual({
-      count: 100,
-      cursor: "0|1",
-      listId: "123",
-    });
-  });
-
   it("follows the cursor until a page has no members", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
@@ -122,10 +95,14 @@ describe("X list members source", () => {
       ],
     });
     expect(fetchSpy).toHaveBeenCalledTimes(2);
-    const secondUrl = new URL(new Request(fetchSpy.mock.calls[1][0]).url);
-    expect(JSON.parse(secondUrl.searchParams.get("variables") ?? "").cursor).toBe(
-      "0|2117421357531660232",
+    const variables = fetchSpy.mock.calls.map(
+      ([url]) =>
+        JSON.parse(new URL(new Request(url).url).searchParams.get("variables") ?? "") as unknown,
     );
+    expect(variables).toEqual([
+      { count: 100, listId: "123" },
+      { count: 100, cursor: "0|2117421357531660232", listId: "123" },
+    ]);
   });
 
   it("returns no targets when the list does not exist or is private", async () => {

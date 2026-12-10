@@ -131,7 +131,7 @@ const htmlWithIgnoredCards = `
 `;
 
 describe("ccbEventos scraper", () => {
-  it("parses event cards from the ajax HTML", async () => {
+  it("extracts normalized titles, text, images and dates", async () => {
     const result = await parse(html);
 
     expect(result.id).toBe("https://www.ccb.pt/eventos/");
@@ -139,38 +139,33 @@ describe("ccbEventos scraper", () => {
     expect(result.title).toBe("Eventos | CCB");
     expect(result.description).toBe("Agenda de eventos do CCB");
     expect(result.language).toBe("pt");
-    expect(result.entries).toHaveLength(3);
-  });
 
-  it("extracts normalized titles, text, images and dates", async () => {
-    const result = await parse(html);
-
-    expect(result.entries[0]).toEqual({
-      datetime: new Date("2026-03-19T00:00:00.000Z"),
-      id: "https://www.ccb.pt/evento/a-valentina-e-a-valeria-nao-estao-mortas/2026-03-19/",
-      imageURL: "https://www.ccb.pt/wp-content/uploads/valentina.jpg",
-      link: "https://www.ccb.pt/evento/a-valentina-e-a-valeria-nao-estao-mortas/2026-03-19/",
-      text: "19 a 22, 26 a 29 março | Flávia Gusmão e Jacinto Lucas Pires | Black Box | Teatro",
-      title: "A Valentina e a Valeria não estão mortas",
-    });
-
-    expect(result.entries[1]).toEqual({
-      datetime: undefined,
-      id: "https://www.ccb.pt/evento/instalacao-james-webb/",
-      imageURL: "https://www.ccb.pt/wp-content/uploads/james-webb.jpg",
-      link: "https://www.ccb.pt/evento/instalacao-james-webb/",
-      text: "Desde 18 julho | MAC/CCB",
-      title: "James Webb There’s No Place Called Home (Belém, Lisbon)",
-    });
-
-    expect(result.entries[2]).toEqual({
-      datetime: undefined,
-      id: "https://www.ccb.pt/evento/dia-mundial-da-poesia-2026/",
-      imageURL: undefined,
-      link: "https://www.ccb.pt/evento/dia-mundial-da-poesia-2026/",
-      text: "21 março das 10:30 às 19:00 | Programação de Nuno Artur Silva",
-      title: "Dia Mundial da Poesia",
-    });
+    expect(result.entries).toEqual([
+      {
+        datetime: new Date("2026-03-19T00:00:00.000Z"),
+        id: "https://www.ccb.pt/evento/a-valentina-e-a-valeria-nao-estao-mortas/2026-03-19/",
+        imageURL: "https://www.ccb.pt/wp-content/uploads/valentina.jpg",
+        link: "https://www.ccb.pt/evento/a-valentina-e-a-valeria-nao-estao-mortas/2026-03-19/",
+        text: "19 a 22, 26 a 29 março | Flávia Gusmão e Jacinto Lucas Pires | Black Box | Teatro",
+        title: "A Valentina e a Valeria não estão mortas",
+      },
+      {
+        datetime: undefined,
+        id: "https://www.ccb.pt/evento/instalacao-james-webb/",
+        imageURL: "https://www.ccb.pt/wp-content/uploads/james-webb.jpg",
+        link: "https://www.ccb.pt/evento/instalacao-james-webb/",
+        text: "Desde 18 julho | MAC/CCB",
+        title: "James Webb There’s No Place Called Home (Belém, Lisbon)",
+      },
+      {
+        datetime: undefined,
+        id: "https://www.ccb.pt/evento/dia-mundial-da-poesia-2026/",
+        imageURL: undefined,
+        link: "https://www.ccb.pt/evento/dia-mundial-da-poesia-2026/",
+        text: "21 março das 10:30 às 19:00 | Programação de Nuno Artur Silva",
+        title: "Dia Mundial da Poesia",
+      },
+    ]);
   });
 
   it("ignores recurring activities, exhibitions and Programa Vincular", async () => {

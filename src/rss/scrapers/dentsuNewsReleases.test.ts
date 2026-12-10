@@ -3,7 +3,7 @@ import { parse } from "./dentsuNewsReleases";
 import html from "./__fixtures__/dentsu-news-releases.html";
 
 describe("dentsuNewsReleases scraper", () => {
-  it("parses news releases from HTML", async () => {
+  it("parses internal, PDF and external releases with their dates", async () => {
     const result = await parse(html);
 
     expect(result.id).toBe("https://www.group.dentsu.com/en/news/release");
@@ -11,63 +11,46 @@ describe("dentsuNewsReleases scraper", () => {
     expect(result.title).toBe("News Releases - Dentsu Group Inc.");
     expect(result.description).toBe("News Releases from Dentsu Group");
     expect(result.language).toBe("en");
-
-    expect(result.entries.length).toBeGreaterThan(0);
-  });
-
-  it("extracts all entries from the page", async () => {
-    const result = await parse(html);
-
-    // The fixture contains 5 articles
-    expect(result.entries.length).toBe(5);
-
-    // Verify each entry has required fields
-    for (const entry of result.entries) {
-      expect(entry.id).toBeTruthy();
-      expect(entry.link).toBeTruthy();
-      expect(entry.title).toBeTruthy();
-      expect(entry.datetime).toBeInstanceOf(Date);
-    }
-  });
-
-  it("parses first entry correctly", async () => {
-    const result = await parse(html);
-
-    const firstEntry = result.entries[0];
-    expect(firstEntry.id).toBe("https://www.group.dentsu.com/en/news/release/001593.html");
-    expect(firstEntry.link).toBe("https://www.group.dentsu.com/en/news/release/001593.html");
-    expect(firstEntry.title).toContain("Yasuharu Sasaki");
-    expect(firstEntry.title).toContain("Dubai Lynx Awards 2026");
-  });
-
-  it("handles external links correctly", async () => {
-    const result = await parse(html);
-
-    // The fifth entry has an external link
-    const externalEntry = result.entries[4];
-    expect(externalEntry.link).toBe(
-      "https://www.dentsu.com/news-releases/dentsu-unveils-key-2026-media-trends-human-truths-in-the-algorithmic-era",
-    );
-    expect(externalEntry.title).toContain("2026 Media Trends");
-  });
-
-  it("handles PDF links correctly", async () => {
-    const result = await parse(html);
-
-    // The fourth entry is a PDF link
-    const pdfEntry = result.entries[3];
-    expect(pdfEntry.link).toBe(
-      "https://www.group.dentsu.com/en/news/release/pdf-cms/2025059-1114en.pdf",
-    );
-  });
-
-  it("parses dates with extra whitespace correctly", async () => {
-    const result = await parse(html);
-
-    // Third entry has "Dec  2, 2025" (extra space for single-digit day)
-    const thirdEntry = result.entries[2];
-    expect(thirdEntry.datetime?.getFullYear()).toBe(2025);
-    expect(thirdEntry.datetime?.getMonth()).toBe(11); // December is month 11 (0-indexed)
-    expect(thirdEntry.datetime?.getDate()).toBe(2);
+    expect(result.entries).toEqual([
+      {
+        datetime: new Date(2025, 11, 25),
+        id: "https://www.group.dentsu.com/en/news/release/001593.html",
+        link: "https://www.group.dentsu.com/en/news/release/001593.html",
+        text: "Yasuharu Sasaki Selected as Jury President for Two Categories, Digital Craft and Social & Creator, at the Dubai Lynx Awards 2026",
+        title:
+          "Yasuharu Sasaki Selected as Jury President for Two Categories, Digital Craft and Social & Creator, at the Dubai Lynx Awards 2026",
+      },
+      {
+        datetime: new Date(2025, 11, 24),
+        id: "https://www.group.dentsu.com/en/news/release/001591.html",
+        link: "https://www.group.dentsu.com/en/news/release/001591.html",
+        text: "Notice Concerning the Sale of a Fixed Asset (the Dentsu Ginza Building) and the Expected Recording of Gain on Sale",
+        title:
+          "Notice Concerning the Sale of a Fixed Asset (the Dentsu Ginza Building) and the Expected Recording of Gain on Sale",
+      },
+      {
+        datetime: new Date(2025, 11, 2),
+        id: "https://www.group.dentsu.com/en/news/release/001575.html",
+        link: "https://www.group.dentsu.com/en/news/release/001575.html",
+        text: "Dentsu and EASL Announce Strategic Long-Term Partnership to Elevate Asian Basketball and Sports Content in Asia Pacific",
+        title:
+          "Dentsu and EASL Announce Strategic Long-Term Partnership to Elevate Asian Basketball and Sports Content in Asia Pacific",
+      },
+      {
+        datetime: new Date(2025, 10, 14),
+        id: "https://www.group.dentsu.com/en/news/release/pdf-cms/2025059-1114en.pdf",
+        link: "https://www.group.dentsu.com/en/news/release/pdf-cms/2025059-1114en.pdf",
+        text: "Notice Regarding the Revision of the Full-Year Consolidated Earnings Forecast for FY2025",
+        title:
+          "Notice Regarding the Revision of the Full-Year Consolidated Earnings Forecast for FY2025",
+      },
+      {
+        datetime: new Date(2025, 9, 28),
+        id: "https://www.dentsu.com/news-releases/dentsu-unveils-key-2026-media-trends-human-truths-in-the-algorithmic-era",
+        link: "https://www.dentsu.com/news-releases/dentsu-unveils-key-2026-media-trends-human-truths-in-the-algorithmic-era",
+        text: "Dentsu Unveils Key 2026 Media Trends: Human Truths in The Algorithmic Era",
+        title: "Dentsu Unveils Key 2026 Media Trends: Human Truths in The Algorithmic Era",
+      },
+    ]);
   });
 });

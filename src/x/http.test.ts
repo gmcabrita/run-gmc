@@ -11,6 +11,9 @@ function request(path: string, init: RequestInit = {}) {
     PRIVATE_BASIC_AUTH_USERNAME: "test",
     X_BEARER: "test-bearer",
     X_COOKIE: "ct0=test",
+    X1_COOKIE: "ct0=test",
+    X2_COOKIE: "ct0=test",
+    X3_COOKIE: "ct0=test",
   });
   return worker.fetch(
     new Request(`https://run.gmcabrita.com${path}`, {
@@ -23,6 +26,7 @@ function request(path: string, init: RequestInit = {}) {
 afterEach(async () => {
   vi.restoreAllMocks();
   await env.RUN_GMC_X_CACHE_KV.delete("rss.x:example");
+  await env.RUN_GMC_X_CACHE_KV.delete("rss.x:example:public");
 });
 
 describe("x HTTP routes", () => {
@@ -56,6 +60,28 @@ describe("x HTTP routes", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("max-age=61");
     expect(await response.text()).toBe("<rss/>");
+  });
+
+  it("serves a removal notice instead of posts for a protected profile on the public feed", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({
+        data: {
+          user: {
+            result: {
+              legacy: { name: "Example", protected: true, screen_name: "example" },
+              rest_id: "1",
+            },
+          },
+        },
+      }),
+    );
+    const response = await request("/rss.x?userName=example&public=true");
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain("<link>https://x.com/example</link>");
+    expect(body.match(/<item>/g)).toHaveLength(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(new Request(fetchSpy.mock.calls[0][0]).url).toContain("/UserByScreenName?");
   });
 
   it("reports blocklist failures as JSON with status 500", async () => {

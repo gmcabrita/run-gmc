@@ -10,19 +10,15 @@ describe("imagensDeMarca parser", () => {
     expect(result.link).toBe("https://www.imagensdemarca.pt/");
     expect(result.title).toBe("Imagens de Marca");
     expect(result.language).toBe("pt");
-    expect(result.entries.length).toBeGreaterThan(0);
-  });
-
-  it("extracts all required fields from entries", () => {
-    const result = parse(json);
-
-    for (const entry of result.entries) {
-      expect(entry.id).toBeTruthy();
-      expect(entry.link).toBeTruthy();
-      expect(entry.title).toBeTruthy();
-      expect(entry.datetime).toBeInstanceOf(Date);
-      expect(entry.link).toContain("https://www.imagensdemarca.pt/artigo/");
-    }
+    expect(result.entries).toHaveLength(5);
+    expect(result.entries[0]).toEqual({
+      datetime: new Date("2025-12-29T00:00:05.000Z"),
+      id: "sLRWum9spBgfJYcu",
+      imageURL: "https://cdn.bndlyr.com/nb1nraet4m/_assets/emissao.jpg",
+      link: "https://www.imagensdemarca.pt/artigo/fechar-o-ano-a-pensar-positivo",
+      text: "Fechar o ano a pensar positivo",
+      title: "Fechar o ano a pensar positivo",
+    });
   });
 
   it("excludes posts with invalid publication dates", () => {

@@ -137,7 +137,7 @@ export type XListMembersPage = {
 
 // Returns undefined when X has no timeline for the list. X does this with HTTP 200
 // when the list does not exist or the account cannot see it.
-export function parseListMembersPage(response: XListMembersResponse): XListMembersPage | undefined {
+function parseListMembersPage(response: XListMembersResponse): XListMembersPage | undefined {
   const timeline = response.data.list.members_timeline.timeline;
   return timeline ? parseListMembersTimeline(timeline) : undefined;
 }
@@ -163,7 +163,7 @@ function parseListMembersTimeline(timeline: XListMembersTimeline): XListMembersP
   return { nextCursor: userIds.length > 0 ? bottomCursor : undefined, userIds };
 }
 
-export function buildListMembersUrl(listId: string, cursor: string | undefined): string {
+function buildListMembersUrl(listId: string, cursor: string | undefined): string {
   const url = new URL(X_LIST_MEMBERS_URL);
   url.searchParams.set(
     "variables",

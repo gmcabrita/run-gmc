@@ -90,7 +90,7 @@ describe("culturgestEventos scraper", () => {
     vi.restoreAllMocks();
   });
 
-  it("parses event cards from the ajax HTML", async () => {
+  it("extracts titles, dates, tags and images", async () => {
     const result = await parse(html);
 
     expect(result.id).toBe("https://www.culturgest.pt/pt/programacao/por-evento/");
@@ -98,38 +98,33 @@ describe("culturgestEventos scraper", () => {
     expect(result.title).toBe("Agenda | Culturgest");
     expect(result.description).toBe("Agenda de eventos da Culturgest");
     expect(result.language).toBe("pt");
-    expect(result.entries).toHaveLength(3);
-  });
 
-  it("extracts titles, dates, tags and images", async () => {
-    const result = await parse(html);
-
-    expect(result.entries[0]).toEqual({
-      datetime: new Date("2026-03-25T00:00:00.000Z"),
-      id: "https://www.culturgest.pt/pt/programacao/falta-de-cha-humor-tabus-censura/",
-      imageURL: "https://www.culturgest.pt/media/filer_public/falta-cha.jpg",
-      link: "https://www.culturgest.pt/pt/programacao/falta-de-cha-humor-tabus-censura/",
-      text: "25 Mar 2026 | Conferências e Debates",
-      title: "Falta de Chá: Humor, Tabus e Censura - Mélanie Toulhoat, Rui Lopes, Rita Luís",
-    });
-
-    expect(result.entries[1]).toEqual({
-      datetime: new Date("2026-03-26T00:00:00.000Z"),
-      id: "https://www.culturgest.pt/pt/programacao/diana-niepce-hornfuckers/",
-      imageURL: "https://www.culturgest.pt/media/filer_public/diana.jpg",
-      link: "https://www.culturgest.pt/pt/programacao/diana-niepce-hornfuckers/",
-      text: "26 – 28 Mar 2026 | Dança | Performance | Temporada 2026",
-      title: "Diana Niepce - Hornfuckers",
-    });
-
-    expect(result.entries[2]).toEqual({
-      datetime: new Date("2026-04-11T00:00:00.000Z"),
-      id: "https://www.culturgest.pt/pt/programacao/mater-partir-da-colecao-da-cgd/",
-      imageURL: "https://www.culturgest.pt/media/filer_public/mater.jpg",
-      link: "https://www.culturgest.pt/pt/programacao/mater-partir-da-colecao-da-cgd/",
-      text: "11 Abr – 21 Jun 2026 | Artes Visuais | Fora de Portas | Desconcentrar",
-      title: "MATER - A partir da Coleção da CGD",
-    });
+    expect(result.entries).toEqual([
+      {
+        datetime: new Date("2026-03-25T00:00:00.000Z"),
+        id: "https://www.culturgest.pt/pt/programacao/falta-de-cha-humor-tabus-censura/",
+        imageURL: "https://www.culturgest.pt/media/filer_public/falta-cha.jpg",
+        link: "https://www.culturgest.pt/pt/programacao/falta-de-cha-humor-tabus-censura/",
+        text: "25 Mar 2026 | Conferências e Debates",
+        title: "Falta de Chá: Humor, Tabus e Censura - Mélanie Toulhoat, Rui Lopes, Rita Luís",
+      },
+      {
+        datetime: new Date("2026-03-26T00:00:00.000Z"),
+        id: "https://www.culturgest.pt/pt/programacao/diana-niepce-hornfuckers/",
+        imageURL: "https://www.culturgest.pt/media/filer_public/diana.jpg",
+        link: "https://www.culturgest.pt/pt/programacao/diana-niepce-hornfuckers/",
+        text: "26 – 28 Mar 2026 | Dança | Performance | Temporada 2026",
+        title: "Diana Niepce - Hornfuckers",
+      },
+      {
+        datetime: new Date("2026-04-11T00:00:00.000Z"),
+        id: "https://www.culturgest.pt/pt/programacao/mater-partir-da-colecao-da-cgd/",
+        imageURL: "https://www.culturgest.pt/media/filer_public/mater.jpg",
+        link: "https://www.culturgest.pt/pt/programacao/mater-partir-da-colecao-da-cgd/",
+        text: "11 Abr – 21 Jun 2026 | Artes Visuais | Fora de Portas | Desconcentrar",
+        title: "MATER - A partir da Coleção da CGD",
+      },
+    ]);
   });
 
   it("sends the mandatory ajax header", async () => {

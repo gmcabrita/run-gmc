@@ -41,6 +41,7 @@ describe("RelayHttpClient", () => {
             Accept: "application/json",
             "Accept-Language": "pt-PT",
             Referer: "https://target.example.com/",
+            "X-Relay-Client": "plain",
           },
         }).pipe(HttpClientRequest.bodyText("payload")),
       );
@@ -56,6 +57,7 @@ describe("RelayHttpClient", () => {
       assert.strictEqual(request.headers.get("Accept"), "application/json");
       assert.strictEqual(request.headers.get("Accept-Language"), "pt-PT");
       assert.strictEqual(request.headers.get("Referer"), "https://target.example.com/");
+      assert.strictEqual(request.headers.get("X-Relay-Client"), "plain");
       assert.isNull(request.headers.get("User-Agent"));
     }).pipe(Effect.provide(layer));
   });
@@ -70,18 +72,6 @@ describe("RelayHttpClient", () => {
         requests[0].url,
         "https://relay.example.com/fetch/https://target.example.com/api?a=1&b=2",
       );
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("forwards the relay client header", () => {
-    const { layer, requests } = makeRelay(() => new Response("ok"));
-    return Effect.gen(function* () {
-      const relay = yield* RelayHttpClient;
-      yield* relay.get("https://target.example.com/api", {
-        headers: { "X-Relay-Client": "plain" },
-      });
-
-      assert.strictEqual(requests[0].headers.get("X-Relay-Client"), "plain");
     }).pipe(Effect.provide(layer));
   });
 

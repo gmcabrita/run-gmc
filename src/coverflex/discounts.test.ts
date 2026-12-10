@@ -9,8 +9,6 @@ import {
   COVERFLEX_DISCOUNT_IDS_KV_KEY,
   COVERFLEX_TRANSLATIONS_URL,
   buildCoverflexDiscountsEmail,
-  findNewCoverflexDiscounts,
-  formatCoverflexDiscountValue,
   sendNewCoverflexDiscountsByEmail,
 } from "./discounts";
 import { CoverflexDiscountsResponseSchema, CoverflexTranslationsSchema } from "./schemas";
@@ -19,6 +17,9 @@ const discounts = Schema.decodeUnknownSync(CoverflexDiscountsResponseSchema)(dis
   .discounts.list;
 const translations = Schema.decodeSync(CoverflexTranslationsSchema)(translationsFixture);
 const [digIn, credilink, fitnessUp] = discounts;
+
+const jwt = (subject: string) =>
+  `header.${btoa(JSON.stringify({ exp: 2_000_000_000, sub: subject }))}.signature`;
 
 function discountsResponse(list: ReadonlyArray<unknown>) {
   return Response.json({ discounts: { ...discountsFixture.discounts, list } });
@@ -48,28 +49,18 @@ describe("coverflex discounts", () => {
     vi.restoreAllMocks();
   });
 
-  it("returns every discount when there is no previous list", () => {
-    expect(findNewCoverflexDiscounts(null, discounts)).toEqual(discounts);
-  });
-
-  it("returns only discounts with ids that are not in the previous list", () => {
-    expect(findNewCoverflexDiscounts([digIn.id, "removed-id"], discounts)).toEqual([
-      credilink,
-      fitnessUp,
-    ]);
-  });
-
-  it("formats percentage and amount discounts", () => {
-    expect(formatCoverflexDiscountValue(digIn)).toBe("25%");
-    expect(formatCoverflexDiscountValue(credilink)).toBe("250,00\u00A0€");
-  });
-
   it("renders translated texts and falls back to the partner name", () => {
-    const { body, subject } = buildCoverflexDiscountsEmail([digIn, fitnessUp], translations, false);
+    const { body, subject } = buildCoverflexDiscountsEmail(
+      [digIn, credilink, fitnessUp],
+      translations,
+      false,
+    );
 
-    expect(subject).toBe("[Coverflex] 2 new discounts");
+    expect(subject).toBe("[Coverflex] 3 new discounts");
     expect(body).toContain("<h2>DIG-IN</h2>");
     expect(body).toContain("25% de desconto em todos os planos DIG-IN PRO");
+    expect(body).toContain("<li>Desconto: 25%</li>");
+    expect(body).toContain("<li>Desconto: 250,00\u00A0€</li>");
     expect(body).toContain("<code>COVERFLEX</code>");
     expect(body).toContain("<h2>Fitness_Up</h2>");
   });
@@ -116,6 +107,33 @@ describe("coverflex discounts", () => {
 
     expect((await runTest(sendNewCoverflexDiscountsByEmail)).emailed).toBe(false);
     expect(sendSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("requests discounts with the access token from the renew endpoint", async () => {
+    await env.RUN_GMC_GENERIC_CACHE_KV.delete("coverflex:token");
+    await env.RUN_GMC_GENERIC_CACHE_KV.put("coverflex:refresh_token", "old-refresh");
+    const authorizations: Array<string | null> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      authorizations.push(request.headers.get("authorization"));
+      switch (request.url) {
+        case "https://menhir-api.coverflex.com/api/employee/sessions/renew":
+          return Response.json({
+            data: { access_token: jwt("access"), refresh_token: jwt("refresh") },
+          });
+        case COVERFLEX_DISCOUNTS_URL:
+          return discountsResponse([discountsFixture.discounts.list[0]]);
+        case COVERFLEX_TRANSLATIONS_URL:
+          return Response.json(translationsFixture);
+        default:
+          throw new Error(`Unexpected fetch: ${request.url}`);
+      }
+    });
+    vi.spyOn(env.EMAIL, "send").mockResolvedValue({ messageId: "1" });
+
+    await runTest(sendNewCoverflexDiscountsByEmail);
+
+    expect(authorizations).toEqual(["Bearer old-refresh", `Bearer ${jwt("access")}`, null]);
   });
 
   it("keeps the stored list when Coverflex returns no discounts", async () => {

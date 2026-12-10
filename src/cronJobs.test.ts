@@ -5,7 +5,15 @@ import { runCronJobs } from "./cronJobs";
 
 describe("runCronJobs", () => {
   it.effect("succeeds when every job succeeds", () =>
-    runCronJobs({ a: Effect.succeed(1), b: Effect.succeed(2) }),
+    Effect.gen(function* () {
+      const ran: Array<string> = [];
+      yield* runCronJobs({
+        a: Effect.sync(() => ran.push("a")),
+        b: Effect.sync(() => ran.push("b")),
+      });
+
+      assert.deepStrictEqual(ran.toSorted(), ["a", "b"]);
+    }),
   );
 
   it.effect("waits for every job and reports each failure by name with its original error", () =>

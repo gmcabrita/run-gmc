@@ -2,13 +2,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UpstreamStatusError } from "@platform/http";
 import { makeTestLayer, runTest } from "../../testing";
-import {
-  CampaignLiveError,
-  get,
-  mergeEntries,
-  parseBylineDate,
-  parseSection,
-} from "./campaignLive";
+import { CampaignLiveError, get, mergeEntries, parseSection } from "./campaignLive";
 import html from "./__fixtures__/campaign-live-section.html";
 
 const relayLayer = makeTestLayer({
@@ -56,13 +50,6 @@ describe("campaignLive scraper", () => {
         title: "Nikki Chapman joins Lucky Generals as chief production officer",
       },
     ]);
-  });
-
-  it("parses byline dates", () => {
-    expect(parseBylineDate("by Staff | 1 March 2026")).toEqual(
-      new Date("2026-03-01T00:00:00.000Z"),
-    );
-    expect(parseBylineDate("by Staff")).toBeUndefined();
   });
 
   it("merges duplicate articles across sections", () => {

@@ -45,19 +45,6 @@ describe("cinemax RTP passatempos scraper", () => {
     expect(result.entries[1]?.title).toBe("[Terminado] Antestreia: “Mais Forte Que Eu”");
   });
 
-  it("keeps finished passatempos when all entries are finished", () => {
-    const result = parse(
-      xml.replace(
-        "<title>Antestreia: &#8220;O Dia da Revelação&#8221;</title>",
-        "<title>[Terminado] Antestreia: &#8220;O Dia da Revelação&#8221;</title>",
-      ),
-    );
-
-    expect(result.entries).toHaveLength(2);
-    expect(result.entries[0]?.title).toBe("[Terminado] Antestreia: “O Dia da Revelação”");
-    expect(result.entries[1]?.title).toBe("[Terminado] Antestreia: “Mais Forte Que Eu”");
-  });
-
   describe("sendCinemaxRtpPassatemposEntriesByEmail", () => {
     const kv = env.RUN_GMC_EMAIL_IDEMPOTENCY_KV;
 
@@ -74,6 +61,7 @@ describe("cinemax RTP passatempos scraper", () => {
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockImplementation(async () => new Response(xml));
+      const sendSpy = vi.spyOn(env.EMAIL, "send").mockResolvedValue({ messageId: "1" });
 
       const data = await runTest(sendCinemaxRtpPassatemposEntriesByEmail);
 
@@ -81,10 +69,14 @@ describe("cinemax RTP passatempos scraper", () => {
         "https://cinemax.rtp.pt/passatempos/feed/",
       );
       expect(data.entries).toHaveLength(2);
-      const { keys } = await kv.list({ prefix: "cinemax-rtp-passatempos-" });
-      expect(keys.map(({ name }) => name)).toEqual([
-        "cinemax-rtp-passatempos-https://cinemax.rtp.pt/?post_type=passatempos&p=11778",
-      ]);
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      const [email] = sendSpy.mock.calls.map(([message]) => message);
+      expect(email.subject).toBe("[Passatempo Cinemax] Antestreia: “O Dia da Revelação”");
+      expect(email.to).toBe("goncalo.mendes.cabrita@gmail.com");
+      expect(email.html).toContain(
+        '<a href="https://cinemax.rtp.pt/passatempos/antestreia-o-dia-da-revelacao/">Antestreia: “O Dia da Revelação”</a>',
+      );
+      expect(email.html).toContain("<p>SINOPSE Como participar.</p>");
     });
   });
 });

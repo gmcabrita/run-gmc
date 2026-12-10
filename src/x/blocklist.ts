@@ -162,7 +162,7 @@ export function getBlocklistCacheTtlSeconds(random: () => number = Math.random):
   return X_BLOCKLIST_MIN_TTL_SECONDS + Math.floor(random() * (range + 1));
 }
 
-export function buildModerationRequestBody(target: BlocklistTarget): URLSearchParams {
+function buildModerationRequestBody(target: BlocklistTarget): URLSearchParams {
   switch (target.kind) {
     case "screenName":
       return new URLSearchParams({ screen_name: target.screenName });

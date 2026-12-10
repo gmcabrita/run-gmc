@@ -10,17 +10,27 @@ describe("fundoAmbiental scraper", () => {
     expect(result.link).toBe("https://www.fundoambiental.pt/listagem-noticias.aspx");
     expect(result.title).toBe("Fundo Ambiental – Últimas notícias");
     expect(result.language).toBe("pt");
-  });
 
-  it("extracts all required fields from entries", async () => {
-    const result = await parse(html);
-
-    for (const entry of result.entries) {
-      expect(entry.id).toBeTruthy();
-      expect(entry.link).toBeTruthy();
-      expect(entry.title).toBeTruthy();
-      expect(entry.datetime).toBeInstanceOf(Date);
-    }
+    expect(result.entries).toHaveLength(10);
+    expect(result.entries[0]).toEqual({
+      datetime: new Date("2017-01-25"),
+      id: "listagem-noticias/0.aspx",
+      link: "https://www.fundoambiental.pt/listagem-noticias/0.aspx",
+      text: "Consulte e pesquise notícias publicadas",
+      title: "Arquivo de notícias",
+    });
+    expect(result.entries[1]).toMatchObject({
+      datetime: new Date("2026-11-23"),
+      id: "listagem-noticias/programa-vale-eficiencia--2-fase--beneficiarios--abertura-da-manifestacao-de-interesse-ao-mecanismo-simplificado.aspx",
+      link: "https://www.fundoambiental.pt/listagem-noticias/programa-vale-eficiencia--2-fase--beneficiarios--abertura-da-manifestacao-de-interesse-ao-mecanismo-simplificado.aspx",
+      title:
+        "Programa Vale Eficiência – 2.ª Fase | Beneficiários – Abertura da manifestação de interesse ao mecanismo simplificado",
+    });
+    expect(result.entries[9]).toMatchObject({
+      datetime: new Date("2026-09-15"),
+      link: "https://www.fundoambiental.pt/listagem-noticias/agencia-para-o-clima-cumpre-100-das-metas-do-prr-sob-sua-gestao.aspx",
+      title: "Agência para o Clima cumpre 100% das metas do PRR sob sua gestão",
+    });
   });
 
   it("resolves relative entry links", async () => {

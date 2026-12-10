@@ -84,7 +84,7 @@ function parseAbsoluteDate(value: string): Date | undefined {
   return isSameDate ? parsed : undefined;
 }
 
-export function parseReleaseDate(releaseText: string, now: Date = new Date()): Date | undefined {
+function parseReleaseDate(releaseText: string, now: Date = new Date()): Date | undefined {
   const normalized = normalizeWhitespace(releaseText).toLowerCase();
   if (normalized === "" || normalized === "new") {
     return undefined;
