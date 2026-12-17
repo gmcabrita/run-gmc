@@ -105,7 +105,7 @@ describe("runRssHealthcheck", () => {
 });
 
 describe("getSidetoneHealthcheckFailurePayloads", () => {
-  it("returns one notification per failure that opens the failing url", () => {
+  it("returns one notification per failure, without a link to open", () => {
     expect(
       getSidetoneHealthcheckFailurePayloads({
         failures: [
@@ -119,13 +119,11 @@ describe("getSidetoneHealthcheckFailurePayloads", () => {
         body: "500 /rss.informacaoLisboa",
         project: "run-gmc",
         title: "run.gmc healthcheck failed",
-        url: "https://run.gmcabrita.com/rss.informacaoLisboa",
       },
       {
         body: "502 /rss.reutersMediaTelecom",
         project: "run-gmc",
         title: "run.gmc healthcheck failed",
-        url: "https://run.gmcabrita.com/rss.reutersMediaTelecom",
       },
     ]);
   });

@@ -45,7 +45,6 @@ export interface SidetoneNotificationPayload {
   body: string;
   project: string;
   title: string;
-  url?: string;
 }
 
 const sidetoneProject = "run-gmc";
@@ -57,7 +56,6 @@ export function getSidetoneHealthcheckFailurePayloads(
     body: `${failure.statusCode} ${getUrlPathname(failure.url)}`,
     project: sidetoneProject,
     title: "run.gmc healthcheck failed",
-    url: failure.url,
   }));
 }
 
