@@ -110,6 +110,7 @@ describe("handleInvoiceEmail", () => {
 
   it("reports why no PDF could be read", async () => {
     const sendSpy = spyOnEmails();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const simulate = vi.fn<SimulateInvoice>(() =>
       Effect.fail(new InvoiceNotReadError({ message: "Este PDF não tem texto para ler." })),
     );
@@ -127,10 +128,12 @@ describe("handleInvoiceEmail", () => {
     const [email] = sentEmails(sendSpy);
     expect(email.subject).toBe("Fatura não lida: Fatura novembro");
     expect(email.html).toContain("FT1.pdf: Este PDF não tem texto para ler.");
+    expect(consoleError).not.toHaveBeenCalled();
   });
 
   it("attaches the invoice to the failure email so forwarding it retries", async () => {
     const sendSpy = spyOnEmails();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const simulate = vi.fn<SimulateInvoice>(() =>
       Effect.fail(
         new InvoiceSimulatorError({
@@ -155,6 +158,10 @@ describe("handleInvoiceEmail", () => {
     expect(failure.html).toContain("reencaminhe este email para eletricidade@run.gmcabrita.com");
     expect(failure.attachments?.map((attachment) => attachment.filename)).toEqual(["FT1.pdf"]);
     expect(failure.attachments?.map(attachmentBytes)).toEqual([INVOICE_PDF]);
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "InvoiceSimulatorError" }),
+    );
 
     sendSpy.mockClear();
     simulate.mockReturnValue(Effect.succeed(SIMULATION));
@@ -201,8 +208,7 @@ describe("handleInvoiceEmail", () => {
   it("sends the failure email when the simulation dies unexpectedly", async () => {
     const sendSpy = spyOnEmails();
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    const crash = new Error("browser crashed");
-    const simulate = vi.fn<SimulateInvoice>(() => Effect.die(crash));
+    const simulate = vi.fn<SimulateInvoice>(() => Effect.die(new Error("browser crashed")));
 
     await runTest(
       handleInvoiceEmail(
@@ -218,7 +224,10 @@ describe("handleInvoiceEmail", () => {
     expect(failure.subject).toBe("Simulação de eletricidade falhou: Fatura novembro");
     expect(failure.html).toContain("browser crashed");
     expect(failure.attachments?.map(attachmentBytes)).toEqual([INVOICE_PDF]);
-    expect(consoleError).toHaveBeenCalledWith(crash);
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "browser crashed" }),
+    );
   });
 
   it("does not simulate emails from unknown senders and shows them to me", async () => {

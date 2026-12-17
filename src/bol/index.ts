@@ -209,8 +209,8 @@ const notifyBolWatch = Effect.fn("bol.notifyWatch")(function* (
 const bolWatchFailure = (watch: BolWatch, cause: unknown) =>
   new Error(`BOL watch "${watch.keyword}" on ${watch.page} failed`, { cause });
 
-// Every watch runs even when an earlier one fails. Failures are reported
-// together at the end so the run fails and every failure is reported.
+// Every watch runs even when an earlier one fails. Failures are
+// collected and fail the run together at the end.
 export const sendBolEventsForWatches = Effect.fn("bol.sendEventsByEmail")(function* (
   watches: ReadonlyArray<BolWatch>,
 ) {

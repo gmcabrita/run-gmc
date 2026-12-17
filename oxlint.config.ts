@@ -33,7 +33,7 @@ export default defineConfig({
   ],
   overrides: [
     {
-      files: ["bin/**/*.ts", "src/index.ts", "src/runtime.ts"],
+      files: ["bin/**/*.ts", "src/index.ts", "src/platform/reportError.ts"],
       rules: {
         "no-console": "off",
       },

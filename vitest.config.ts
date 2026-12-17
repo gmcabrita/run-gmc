@@ -13,7 +13,6 @@ function getMiniflareOptions() {
   const bindings: Record<string, string> = {};
   const kvNamespaces: Record<string, string> = {};
   const sendEmail: Array<{ name: string }> = [];
-  let versionMetadata: string | undefined;
   for (const [name, binding] of Object.entries(env)) {
     switch (binding.type) {
       case "text":
@@ -24,9 +23,6 @@ function getMiniflareOptions() {
         break;
       case "send-email":
         sendEmail.push({ name });
-        break;
-      case "version-metadata":
-        versionMetadata = name;
         break;
       // Browser Rendering only runs remotely; tests do not drive a browser.
       case "browser":
@@ -41,7 +37,6 @@ function getMiniflareOptions() {
     compatibilityFlags: [...compatibilityFlags, "enable_nodejs_inspector_module"],
     email: { send_email: sendEmail },
     kvNamespaces,
-    versionMetadata,
   };
 }
 

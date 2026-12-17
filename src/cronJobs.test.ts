@@ -1,7 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
+import { afterEach, vi } from "vitest";
 import { TestClock } from "effect/testing";
 import { runCronJobs } from "./cronJobs";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("runCronJobs", () => {
   it.effect("succeeds when every job succeeds", () =>
@@ -13,6 +18,30 @@ describe("runCronJobs", () => {
       });
 
       assert.deepStrictEqual(ran.toSorted(), ["a", "b"]);
+    }),
+  );
+
+  it.effect("logs each failed job on its own, by name", () =>
+    Effect.gen(function* () {
+      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+      const bolError = new Error("bol down");
+      const nosError = new Error("nos down");
+
+      yield* runCronJobs({
+        bol: Effect.fail(bolError),
+        nos: Effect.fail(nosError),
+        ok: Effect.void,
+      }).pipe(Effect.ignore);
+
+      assert.deepStrictEqual(
+        consoleError.mock.calls.map(([error]: Array<unknown>) =>
+          error instanceof Error ? [error.message, error.cause] : error,
+        ),
+        [
+          ["bol failed", bolError],
+          ["nos failed", nosError],
+        ],
+      );
     }),
   );
 

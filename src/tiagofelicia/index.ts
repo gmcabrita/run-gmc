@@ -2,7 +2,7 @@ import { Cause, Effect, Exit, Schema } from "effect";
 import PostalMime from "postal-mime";
 import { Mailer } from "@email";
 import { escapeHtml } from "@rss/render";
-import { reportError } from "../runtime";
+import { reportError } from "@platform/reportError";
 import { InvoiceNotReadError, InvoiceSimulatorError, simulateInvoice } from "./simulator";
 import type { InvoicePeriod, InvoiceSimulation, SimulateInvoice } from "./simulator";
 

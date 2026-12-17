@@ -14,7 +14,6 @@ export default defineConfig({
           remote: true,
         },
       }),
-      CF_VERSION_METADATA: bindings.versionMetadata(),
       COVERFLEX_EMAIL: bindings.text("goncalo@mendescabrita.com"),
       COVERFLEX_PASSWORD: bindings.secret(),
       COVERFLEX_USER_AGENT_TOKEN: bindings.secret(),

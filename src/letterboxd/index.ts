@@ -3,7 +3,7 @@ import { GenericCacheKv } from "@platform/Kv";
 import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { WorkerEnv } from "@platform/WorkerEnv";
 import { USERAGENT } from "@rss/common";
-import { reportError } from "../runtime";
+import { reportError } from "@platform/reportError";
 import type { LetterboxdUsername } from "./accounts";
 
 const LETTERBOXD_EXPORT_URL = "https://letterboxd.com/data/export/";

@@ -1,15 +1,11 @@
-import { Effect, ErrorReporter, Layer, Logger, Predicate } from "effect";
+import { ErrorReporter, Layer, Logger, Predicate } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { Mailer } from "@email";
 import { EmailIdempotencyKv, GenericCacheKv, XCacheKv } from "@platform/Kv";
 import { PrivateBasicAuth } from "@platform/PrivateBasicAuth";
 import { RelayHttpClient } from "@platform/RelayHttpClient";
+import { logError } from "@platform/reportError";
 import { WorkerEnv } from "@platform/WorkerEnv";
-
-// Workers Issues records a handled failure, with its stack, when the console
-// receives the Error object. Effect.logError would pass the structured logger's
-// JSON copy instead.
-export const reportError = (error: unknown) => Effect.sync(() => console.error(error));
 
 const reportedErrors = new WeakSet<object>();
 
@@ -35,7 +31,7 @@ const consoleErrorReporter: ErrorReporter.ErrorReporter = {
         }
         reportedErrors.add(error);
       }
-      console.error(error);
+      logError(error);
     }
   },
 };

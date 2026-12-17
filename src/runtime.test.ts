@@ -19,7 +19,9 @@ describe("ConsoleErrorReporterLayer", () => {
     );
 
     expect(consoleError).toHaveBeenCalledTimes(1);
-    expect(consoleError.mock.calls[0][0]).toBe(failure);
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.objectContaining({ errors: failure.errors, message: "2 failed" }),
+    );
   });
 
   it("does not report interruptions", async () => {

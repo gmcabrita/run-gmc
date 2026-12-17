@@ -64,8 +64,9 @@ export default {
   },
   async scheduled(controller, env) {
     const job = scheduledJobs.get(controller.cron);
-    if (job !== undefined) {
-      await getWorker(env).runtime.runPromise(job.pipe(Effect.withSpan(`cron ${controller.cron}`)));
+    if (job === undefined) {
+      throw new Error(`No job for cron "${controller.cron}"`);
     }
+    await getWorker(env).runtime.runPromise(job.pipe(Effect.withSpan(`cron ${controller.cron}`)));
   },
 } satisfies ExportedHandler<Env>;

@@ -5,8 +5,8 @@ import { defineConfig } from "vite";
 // `cf dev` run Vite with this config.
 export default defineConfig({
   build: {
-    // `cf deploy` uploads the source maps in the build output for Workers Issues.
     minify: true,
+    // `cf deploy` uploads the source maps in the build output for Workers Issues.
     sourcemap: true,
   },
   plugins: [cloudflare()],

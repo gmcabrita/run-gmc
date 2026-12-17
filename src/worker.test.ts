@@ -73,13 +73,13 @@ describe("worker HTTP API", () => {
 
   it("answers 500 when a scraper fails", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("network down"));
-
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const response = await worker().fetch(new Request(`${ORIGIN}/rss.nimas`));
 
     expect(response.status).toBe(500);
     expect(await response.text()).toBe("Internal Server Error");
+    expect(consoleError).toHaveBeenCalledTimes(1);
   });
 
   it("answers 404 for unknown routes", async () => {

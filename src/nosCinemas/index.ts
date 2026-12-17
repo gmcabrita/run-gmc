@@ -479,8 +479,8 @@ export type NosCinemasWatchResult = {
   watch: NosCinemasWatch;
 };
 
-// Every watch runs even when an earlier one fails. Failures are reported
-// together at the end so the run fails and every failure is reported.
+// Every watch runs even when an earlier one fails. Failures are
+// collected and fail the run together at the end.
 export const sendNosCinemasSessionsForWatches = Effect.fn("nosCinemas.sendMovieSessionsByEmail")(
   function* (watches: ReadonlyArray<NosCinemasWatch>) {
     const results: Array<NosCinemasWatchResult> = [];

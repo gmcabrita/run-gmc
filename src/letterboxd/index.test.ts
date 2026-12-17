@@ -10,7 +10,6 @@ import { LETTERBOXD_USERNAMES } from "./accounts";
 import {
   getLetterboxdExport,
   getLetterboxdExportKvKey,
-  LetterboxdAuthError,
   getLetterboxdRejectedCookieKvKey,
 } from "./index";
 
@@ -124,9 +123,14 @@ describe("getLetterboxdExport", () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(new Response("Bad Gateway", { status: 502 }))
       .mockResolvedValueOnce(zipResponse());
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
     expect(bytes(await getExport("gmcabrita", fetcher, NOW))).toEqual(OLD_ZIP);
     expect(bytes(await getExport("gmcabrita", fetcher, NOW + 1))).toEqual(NEW_ZIP);
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "LetterboxdExportError" }),
+    );
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
@@ -136,8 +140,11 @@ describe("getLetterboxdExport", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
     expect(bytes(await getExport("gmcabrita", fetcher, NOW))).toEqual(OLD_ZIP);
-    expect(consoleError).toHaveBeenCalledWith(expect.any(LetterboxdAuthError));
     expect(bytes(await getExport("gmcabrita", fetcher, NOW + 1))).toEqual(OLD_ZIP);
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "LetterboxdAuthError" }),
+    );
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 

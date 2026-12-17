@@ -5,7 +5,7 @@ import { Api } from "../api";
 import { getErrorMessages, parseBlocklistLimit, runXBlocklist } from "./blocklist";
 import { X_BLOCKLIST_SOURCES } from "./blocklistSources";
 import { getXRss } from "./index";
-import { reportError } from "../runtime";
+import { reportError } from "@platform/reportError";
 import { jsonResponse, textResponse } from "@platform/responses";
 
 const runBlocklist = ({ query }: { readonly query: { readonly limit?: string | undefined } }) => {
@@ -17,15 +17,14 @@ const runBlocklist = ({ query }: { readonly query: { readonly limit?: string | u
   }
   return runXBlocklist(X_BLOCKLIST_SOURCES, undefined, { limit }).pipe(
     Effect.map((result) => jsonResponse(result)),
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.interrupt
-        : Effect.suspend(() => {
-            const error = Cause.squash(cause);
-            const errors = error instanceof Error ? getErrorMessages(error) : [String(error)];
-            return reportError(error).pipe(Effect.as(jsonResponse({ errors }, { status: 500 })));
-          }),
-    ),
+    Effect.catchCause((cause) => {
+      if (Cause.hasInterruptsOnly(cause)) {
+        return Effect.interrupt;
+      }
+      const error = Cause.squash(cause);
+      const errors = error instanceof Error ? getErrorMessages(error) : [String(error)];
+      return reportError(error).pipe(Effect.as(jsonResponse({ errors }, { status: 500 })));
+    }),
   );
 };
 

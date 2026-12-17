@@ -1,7 +1,9 @@
 import { Cause, Effect, Exit } from "effect";
+import { reportError } from "@platform/reportError";
 
-// Every job runs to completion even when another fails, and each failure is
-// reported under its job name so concurrent failures are not hidden.
+// Every job runs to completion even when another fails. Each failure is
+// logged on its own under its job name, so Workers Issues sees each job's
+// failure with its own message, not only inside the run's AggregateError.
 export const runCronJobs = <R = never>(
   jobs: Record<string, Effect.Effect<unknown, Error, R>>,
 ): Effect.Effect<void, AggregateError, R> =>
@@ -18,6 +20,7 @@ export const runCronJobs = <R = never>(
         : [],
     );
     if (errors.length > 0) {
+      yield* Effect.forEach(errors, reportError, { discard: true });
       return yield* Effect.fail(new AggregateError(errors, `${errors.length} cron job(s) failed`));
     }
   });

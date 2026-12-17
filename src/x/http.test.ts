@@ -88,6 +88,7 @@ describe("x HTTP routes", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("", { status: 503 }));
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const response = await request("/x.blocklist?limit=1");
+    expect(consoleError).toHaveBeenCalledTimes(1);
     expect(consoleError).toHaveBeenCalledWith(expect.any(AggregateError));
     expect(response.status).toBe(500);
     const { errors } = await response.json<{ errors: Array<string> }>();
