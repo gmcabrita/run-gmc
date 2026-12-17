@@ -1,9 +1,3 @@
-import {
-  consoleLoggingIntegration,
-  linkedErrorsIntegration,
-  withMonitor,
-  withSentry,
-} from "@sentry/cloudflare";
 import { Effect } from "effect";
 import { sendAppleCatalogueByEmail, sendNewCoverflexDiscountsByEmail } from "@coverflex";
 import { cacheAgendaLx } from "@rss/scrapers";
@@ -22,8 +16,6 @@ import { handleInvoiceEmail } from "./tiagofelicia";
 import { getWorker } from "./worker";
 import { runXBlocklist } from "./x/blocklist";
 import { X_BLOCKLIST_SOURCES } from "./x/blocklistSources";
-
-const RSS_HEALTHCHECK_CRON = "0 12 * * *";
 
 // Keep in sync with the `triggers.scheduled` entries in cloudflare.config.ts.
 const scheduledJobs = new Map<string, Effect.Effect<unknown, Error, AppServices | SelfFetch>>([
@@ -59,45 +51,21 @@ const scheduledJobs = new Map<string, Effect.Effect<unknown, Error, AppServices 
       Effect.tap((result) => Effect.log("x.blocklist", result)),
     ),
   ],
+  ["0 12 * * *", runRssHealthcheckAndReport(RSS_HEALTHCHECK_ORIGIN)],
   ["0 5 * * *", sendNewCoverflexDiscountsByEmail],
 ]);
 
-export default withSentry(
-  (env: Env) => {
-    const { id: versionId } = env.CF_VERSION_METADATA;
-    return {
-      dsn: env.SENTRY_DSN,
-      enabled: env.ENVIRONMENT === "production",
-      integrations: [
-        consoleLoggingIntegration({ levels: ["log", "warn", "error"] }),
-        // Cron jobs nest AggregateErrors; the default limit of 5 truncates later failures.
-        linkedErrorsIntegration({ limit: 20 }),
-      ],
-      release: versionId,
-      tracesSampleRate: 1,
-    };
+export default {
+  async email(message, env) {
+    await getWorker(env).runtime.runPromise(handleInvoiceEmail(message));
   },
-  {
-    async email(message, env) {
-      await getWorker(env).runtime.runPromise(handleInvoiceEmail(message));
-    },
-    fetch(request, env) {
-      return getWorker(env).fetch(request);
-    },
-    async scheduled(controller, env) {
-      const { runtime } = getWorker(env);
-      if (controller.cron === RSS_HEALTHCHECK_CRON) {
-        await withMonitor(
-          "rss.healthcheck",
-          () => runtime.runPromise(runRssHealthcheckAndReport(RSS_HEALTHCHECK_ORIGIN)),
-          { checkinMargin: 10, schedule: { type: "crontab", value: RSS_HEALTHCHECK_CRON } },
-        );
-        return;
-      }
-      const job = scheduledJobs.get(controller.cron);
-      if (job !== undefined) {
-        await runtime.runPromise(job.pipe(Effect.withSpan(`cron ${controller.cron}`)));
-      }
-    },
-  } satisfies ExportedHandler<Env>,
-);
+  fetch(request, env) {
+    return getWorker(env).fetch(request);
+  },
+  async scheduled(controller, env) {
+    const job = scheduledJobs.get(controller.cron);
+    if (job !== undefined) {
+      await getWorker(env).runtime.runPromise(job.pipe(Effect.withSpan(`cron ${controller.cron}`)));
+    }
+  },
+} satisfies ExportedHandler<Env>;

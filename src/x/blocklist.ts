@@ -351,7 +351,7 @@ const runXBlocklistForAccount = Effect.fnUntraced(function* (
 });
 
 // A failure in one source, account, or target does not stop the others. All
-// failures fail the run together at the end so Sentry reports every failure.
+// failures fail the run together at the end so every failure is reported.
 export const runXBlocklist = Effect.fn("x.blocklist.run")(function* (
   sources: ReadonlyArray<BlocklistSource>,
   accounts?: ReadonlyArray<XBlocklistAccount>,

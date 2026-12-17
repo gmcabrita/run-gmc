@@ -200,7 +200,9 @@ describe("handleInvoiceEmail", () => {
 
   it("sends the failure email when the simulation dies unexpectedly", async () => {
     const sendSpy = spyOnEmails();
-    const simulate = vi.fn<SimulateInvoice>(() => Effect.die(new Error("browser crashed")));
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const crash = new Error("browser crashed");
+    const simulate = vi.fn<SimulateInvoice>(() => Effect.die(crash));
 
     await runTest(
       handleInvoiceEmail(
@@ -216,6 +218,7 @@ describe("handleInvoiceEmail", () => {
     expect(failure.subject).toBe("Simulação de eletricidade falhou: Fatura novembro");
     expect(failure.html).toContain("browser crashed");
     expect(failure.attachments?.map(attachmentBytes)).toEqual([INVOICE_PDF]);
+    expect(consoleError).toHaveBeenCalledWith(crash);
   });
 
   it("does not simulate emails from unknown senders and shows them to me", async () => {

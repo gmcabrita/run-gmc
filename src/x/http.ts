@@ -1,4 +1,3 @@
-import { captureException } from "@sentry/cloudflare";
 import { Cause, Effect } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
 import { rssResponse } from "@rss/http";
@@ -6,6 +5,7 @@ import { Api } from "../api";
 import { getErrorMessages, parseBlocklistLimit, runXBlocklist } from "./blocklist";
 import { X_BLOCKLIST_SOURCES } from "./blocklistSources";
 import { getXRss } from "./index";
+import { reportError } from "../runtime";
 import { jsonResponse, textResponse } from "@platform/responses";
 
 const runBlocklist = ({ query }: { readonly query: { readonly limit?: string | undefined } }) => {
@@ -20,11 +20,10 @@ const runBlocklist = ({ query }: { readonly query: { readonly limit?: string | u
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.interrupt
-        : Effect.sync(() => {
+        : Effect.suspend(() => {
             const error = Cause.squash(cause);
-            captureException(error);
             const errors = error instanceof Error ? getErrorMessages(error) : [String(error)];
-            return jsonResponse({ errors }, { status: 500 });
+            return reportError(error).pipe(Effect.as(jsonResponse({ errors }, { status: 500 })));
           }),
     ),
   );

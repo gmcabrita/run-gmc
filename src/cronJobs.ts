@@ -1,8 +1,7 @@
 import { Cause, Effect, Exit } from "effect";
 
 // Every job runs to completion even when another fails, and each failure is
-// reported under its job name so concurrent failures are not hidden. The
-// AggregateError keeps the shape Sentry's linkedErrorsIntegration follows.
+// reported under its job name so concurrent failures are not hidden.
 export const runCronJobs = <R = never>(
   jobs: Record<string, Effect.Effect<unknown, Error, R>>,
 ): Effect.Effect<void, AggregateError, R> =>

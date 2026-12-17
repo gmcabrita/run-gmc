@@ -5,7 +5,7 @@ import { defineConfig } from "vite";
 // `cf dev` run Vite with this config.
 export default defineConfig({
   build: {
-    // Sentry and `cf deploy` read source maps from the build output.
+    // `cf deploy` uploads the source maps in the build output for Workers Issues.
     minify: true,
     sourcemap: true,
   },

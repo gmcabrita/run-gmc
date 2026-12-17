@@ -52,9 +52,7 @@ export const makeWorker = (env: Env): Worker => {
   return { fetch: handle, runtime };
 };
 
-// One Worker per isolate. `withSentry` hands each invocation a new proxy over
-// the same bindings, so the first env is kept rather than keyed by identity.
-// Layers hold only bindings, never request-scoped I/O.
+// One Worker per isolate. Layers hold only bindings, never request-scoped I/O.
 let worker: Worker | undefined;
 
 export const getWorker = (env: Env): Worker => {

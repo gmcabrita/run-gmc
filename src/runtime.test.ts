@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Effect } from "effect";
-import { SentryErrorReporterLayer } from "./runtime";
+import { ConsoleErrorReporterLayer } from "./runtime";
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("SentryErrorReporterLayer", () => {
+describe("ConsoleErrorReporterLayer", () => {
   it("reports the original failure, keeping the errors of an AggregateError", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const failure = new AggregateError([new Error("a failed"), new Error("b failed")], "2 failed");
@@ -14,7 +14,7 @@ describe("SentryErrorReporterLayer", () => {
     await Effect.runPromiseExit(
       Effect.fail(failure).pipe(
         Effect.withErrorReporting,
-        Effect.provide(SentryErrorReporterLayer),
+        Effect.provide(ConsoleErrorReporterLayer),
       ),
     );
 
@@ -26,7 +26,7 @@ describe("SentryErrorReporterLayer", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
     await Effect.runPromiseExit(
-      Effect.interrupt.pipe(Effect.withErrorReporting, Effect.provide(SentryErrorReporterLayer)),
+      Effect.interrupt.pipe(Effect.withErrorReporting, Effect.provide(ConsoleErrorReporterLayer)),
     );
 
     expect(consoleError).not.toHaveBeenCalled();

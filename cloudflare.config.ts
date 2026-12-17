@@ -42,7 +42,6 @@ export default defineConfig({
       RUN_GMC_X_CACHE_KV: bindings.kv({
         id: "729bee60cd2e4a8381aa4f0a96954a0f",
       }),
-      SENTRY_DSN: bindings.secret(),
       X_BEARER: bindings.secret(),
       X_COOKIE: bindings.secret(),
       X1_COOKIE: bindings.secret(),
@@ -51,6 +50,9 @@ export default defineConfig({
     },
     name: "run-gmc",
     observability: {
+      issues: {
+        enabled: true,
+      },
       logs: {
         enabled: true,
         headSamplingRate: 1,

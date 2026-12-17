@@ -10,6 +10,7 @@ import { LETTERBOXD_USERNAMES } from "./accounts";
 import {
   getLetterboxdExport,
   getLetterboxdExportKvKey,
+  LetterboxdAuthError,
   getLetterboxdRejectedCookieKvKey,
 } from "./index";
 
@@ -67,6 +68,10 @@ describe("getLetterboxdExport", () => {
       await env.RUN_GMC_GENERIC_CACHE_KV.delete(getLetterboxdExportKvKey(username));
       await env.RUN_GMC_GENERIC_CACHE_KV.delete(getLetterboxdRejectedCookieKvKey(username));
     }
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("downloads the export with the session cookie and caches it", async () => {
@@ -128,8 +133,10 @@ describe("getLetterboxdExport", () => {
   it("serves the stale export when logged out and stops retrying with that cookie", async () => {
     await cacheZip(OLD_ZIP, NOW - ONE_DAY_MS);
     const fetcher = vi.fn<typeof fetch>(async () => signedOutResponse());
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
     expect(bytes(await getExport("gmcabrita", fetcher, NOW))).toEqual(OLD_ZIP);
+    expect(consoleError).toHaveBeenCalledWith(expect.any(LetterboxdAuthError));
     expect(bytes(await getExport("gmcabrita", fetcher, NOW + 1))).toEqual(OLD_ZIP);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });

@@ -1,9 +1,9 @@
-import { captureException } from "@sentry/cloudflare";
 import { Clock, Effect, Option, Schema } from "effect";
 import { GenericCacheKv } from "@platform/Kv";
 import { RelayHttpClient } from "@platform/RelayHttpClient";
 import { WorkerEnv } from "@platform/WorkerEnv";
 import { USERAGENT } from "@rss/common";
+import { reportError } from "../runtime";
 import type { LetterboxdUsername } from "./accounts";
 
 const LETTERBOXD_EXPORT_URL = "https://letterboxd.com/data/export/";
@@ -87,7 +87,7 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 // Downloads at most once per day after a successful download. Failures are
-// reported to Sentry and the last good export is served. Other failures retry
+// reported and the last good export is served. Other failures retry
 // on the next request; a rejected cookie is not retried for a day.
 export const getLetterboxdExport = Effect.fn("letterboxd.getExport")(function* (
   username: LetterboxdUsername,
@@ -118,7 +118,7 @@ export const getLetterboxdExport = Effect.fn("letterboxd.getExport")(function* (
     Effect.asSome,
     Effect.catch((error) =>
       Effect.gen(function* () {
-        yield* Effect.sync(() => captureException(error));
+        yield* reportError(error);
         if (error._tag === "LetterboxdAuthError") {
           yield* kv.put(rejectedCookieKey, cookieHash, { expirationTtl: ONE_DAY_SECONDS });
         }

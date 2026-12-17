@@ -1,8 +1,8 @@
-import { captureException } from "@sentry/cloudflare";
 import { Cause, Effect, Exit, Schema } from "effect";
 import PostalMime from "postal-mime";
 import { Mailer } from "@email";
 import { escapeHtml } from "@rss/render";
+import { reportError } from "../runtime";
 import { InvoiceNotReadError, InvoiceSimulatorError, simulateInvoice } from "./simulator";
 import type { InvoicePeriod, InvoiceSimulation, SimulateInvoice } from "./simulator";
 
@@ -96,7 +96,7 @@ function describeSimulationFailure(error: unknown): string {
 
 // Every outcome ends in an email to NOTIFICATION_EMAIL, so a forwarded invoice
 // never disappears silently. Unexpected failures (the simulator site changed,
-// Browser Rendering is down, ...) also go to Sentry and carry the invoice PDF,
+// Browser Rendering is down, ...) are also reported and carry the invoice PDF,
 // so forwarding the failure email retries.
 export const handleInvoiceEmail = Effect.fn("tiagofelicia.handleInvoiceEmail")(function* (
   message: Pick<ForwardableEmailMessage, "from" | "raw">,
@@ -137,7 +137,7 @@ export const handleInvoiceEmail = Effect.fn("tiagofelicia.handleInvoiceEmail")(f
       notRead.push(`${file.filename}: ${error.message}`);
       continue;
     }
-    yield* Effect.sync(() => captureException(error));
+    yield* reportError(error);
     yield* mailer.send({
       attachments: [pdfAttachment(file.filename, file.content)],
       body: `<p>A simulação da fatura «${escapeHtml(subject)}» falhou:</p>
