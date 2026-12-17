@@ -29,7 +29,6 @@ export default defineConfig({
       // Values of each account's `letterboxd.user` session cookie.
       LETTERBOXD_GMCABRITA_COOKIE: bindings.secret(),
       LETTERBOXD_RAFAIDER_COOKIE: bindings.secret(),
-      POKE_API_KEY: bindings.secret(),
       PRIVATE_BASIC_AUTH_PASSWORD: bindings.secret(),
       PRIVATE_BASIC_AUTH_USERNAME: bindings.secret(),
       RUN_GMC_EMAIL_IDEMPOTENCY_KV: bindings.kv({
