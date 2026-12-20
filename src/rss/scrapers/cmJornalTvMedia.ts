@@ -70,11 +70,11 @@ class CmJornalReadError extends Schema.TaggedError<
 type LoadPageError = CmJornalReadError | HttpClientError.HttpClientError | UpstreamStatusError;
 
 function isRetryableFailure(cause: unknown): boolean {
-  return Option.match(decodeRetryableFailure(cause), {
-    onNone: () => false,
-    onSome: (failure) =>
+  return Option.exists(
+    decodeRetryableFailure(cause),
+    (failure) =>
       failure.retryable === true || (failure.message ?? "").includes("Network connection lost"),
-  });
+  );
 }
 
 function decodeHtmlEntities(text: string): string {

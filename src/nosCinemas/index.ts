@@ -325,10 +325,10 @@ function isNosCinemasUpstreamServiceError(status: number, body: string): boolean
   if (status !== 502) {
     return false;
   }
-  return Option.match(decodeNosCinemasUpstreamServiceError(body), {
-    onNone: () => false,
-    onSome: (error) => error.status === "NOK" && error.errorCode === "NOK-500",
-  });
+  return Option.exists(
+    decodeNosCinemasUpstreamServiceError(body),
+    (error) => error.status === "NOK" && error.errorCode === "NOK-500",
+  );
 }
 
 const isOk = (status: number) => status >= 200 && status < 300;
