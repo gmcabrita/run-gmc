@@ -42,6 +42,23 @@ describe("worker HTTP API", () => {
     expect(response.status).toBe(401);
   });
 
+  it.each([
+    "/bol.sendEventsByEmail",
+    "/cinecartaz.sendPassatempoQuestionsByEmail",
+    "/nosCinemas.sendMovieSessionsByEmail",
+    "/rss.cacheAgendaLx",
+    "/rss.sendCinecartazEntriesByEmail",
+    "/rss.sendCinemaxRtpPassatemposEntriesByEmail",
+  ])("does not run the job behind %s without credentials", async (path) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("network down"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const response = await worker().fetch(new Request(`${ORIGIN}${path}`));
+
+    expect(response.status).toBe(401);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("lists every route on the index, one per feed", async () => {
     const response = await worker().fetch(
       new Request(`${ORIGIN}/`, { headers: { Authorization: authorization } }),

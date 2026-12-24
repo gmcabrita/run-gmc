@@ -41,8 +41,14 @@ function mockCinecartazPages(failures: Record<string, number>) {
 }
 
 function requestEndpoint() {
-  return makeWorker(env).fetch(
-    new Request("https://run.gmcabrita.com/cinecartaz.sendPassatempoQuestionsByEmail"),
+  return makeWorker({
+    ...env,
+    PRIVATE_BASIC_AUTH_PASSWORD: "password",
+    PRIVATE_BASIC_AUTH_USERNAME: "test",
+  }).fetch(
+    new Request("https://run.gmcabrita.com/cinecartaz.sendPassatempoQuestionsByEmail", {
+      headers: { Authorization: `Basic ${btoa("test:password")}` },
+    }),
   );
 }
 

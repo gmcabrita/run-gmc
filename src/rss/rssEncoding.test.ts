@@ -6,6 +6,7 @@ const PORTUGUESE_TITLE = "Música, audições e petições";
 const CACHED_RSS = `<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>${PORTUGUESE_TITLE}</title></channel></rss>`;
 const AGENDA_LX_KEY = "agenda-lx-eventos";
 const X_CACHE_KEY = "rss.x:example:public";
+const AUTHORIZATION = `Basic ${btoa("test:password")}`;
 
 function request(path: string, init?: RequestInit) {
   const worker = makeWorker({
@@ -41,7 +42,9 @@ describe("RSS response encoding", () => {
         { id: 1, link: "https://example.com/event", title: { rendered: PORTUGUESE_TITLE } },
       ]),
     );
-    const response = await request("/rss.cacheAgendaLx");
+    const response = await request("/rss.cacheAgendaLx", {
+      headers: { Authorization: AUTHORIZATION },
+    });
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("application/rss+xml; charset=utf-8");
     const rss = await response.text();
@@ -70,7 +73,7 @@ describe("RSS response encoding", () => {
         });
       }
       const response = await request("/rss.x?userName=example&public=true", {
-        headers: { Authorization: `Basic ${btoa("test:password")}` },
+        headers: { Authorization: AUTHORIZATION },
       });
       expect(response.status).toBe(200);
       expect(response.headers.get("Content-Type")).toBe("application/rss+xml; charset=utf-8");
